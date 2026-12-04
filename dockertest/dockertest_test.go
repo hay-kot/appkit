@@ -399,10 +399,10 @@ func TestTerminate_IsIdempotentForMissingContainer(t *testing.T) {
 	if err := c.Terminate(context.Background()); err != nil {
 		t.Fatalf("first Terminate: %v", err)
 	}
-	// Second call should fail (docker rm returns non-zero), but not panic or
-	// otherwise corrupt state.
-	if err := c.Terminate(context.Background()); err == nil {
-		t.Log("second Terminate succeeded — acceptable if docker tolerates missing names")
+	// Current docker rm -f treats a missing container as success; the second
+	// call must at least not panic or otherwise corrupt state.
+	if err := c.Terminate(context.Background()); err != nil {
+		t.Logf("second Terminate: %v", err)
 	}
 }
 

@@ -60,8 +60,9 @@ type Options struct {
 	Cmd []string
 
 	// Ports lists container ports to publish, e.g. "5432/tcp" or "6379".
-	// Each port is published to 127.0.0.1 on an ephemeral host port chosen
-	// by Docker. Use [Container.MappedPort] to resolve the assignment.
+	// Each port is published to [Options.BindHost] (127.0.0.1 by default) on
+	// an ephemeral host port chosen by Docker. Use [Container.MappedPort] or
+	// [Container.Endpoint] to resolve the assignment.
 	Ports []string
 
 	// Labels are added to the container alongside [LabelKey].
@@ -369,7 +370,9 @@ func (l *logsReader) Close() error {
 }
 
 // Terminate stops and removes the container. It is safe to call more than
-// once; subsequent calls return an error from docker rm.
+// once: docker rm -f treats a missing container as success, so later calls
+// return nil. An error means the docker CLI failed, e.g. the daemon is
+// unreachable or ctx is done.
 func (c *Container) Terminate(ctx context.Context) error {
 	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", c.Name).CombinedOutput()
 	if err != nil {
