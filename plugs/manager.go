@@ -2,7 +2,6 @@ package plugs
 
 import (
 	"context"
-	"errors"
 	"os/signal"
 	"sync"
 	"time"
@@ -89,7 +88,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		collected bool
 	)
 	addErr := func(err error) {
-		if err == nil || errors.Is(err, context.Canceled) {
+		if err == nil {
 			return
 		}
 		errsMu.Lock()

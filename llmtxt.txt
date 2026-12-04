@@ -271,6 +271,11 @@ and coordinates graceful shutdown on signals or explicit Shutdown calls.
     }
     func PluginFunc(name string, start func(ctx context.Context) error) Plugin
 
+Shutdown errors: after ctx is done, returning nil or an error that matches
+ctx.Err() (Canceled or DeadlineExceeded, wrapped or not) is a clean exit. Any
+other error is reported by Start, even after ctx is done, and errors after ctx
+is done are never retried. Filter sentinels such as http.ErrServerClosed.
+
 ### Manager
 
     func New(opts ...Option) *Manager
@@ -306,7 +311,10 @@ Example:
     mgr.AddFunc("http", func(ctx context.Context) error {
         srv := &http.Server{Addr: ":8080", Handler: mux}
         go func() { <-ctx.Done(); srv.Shutdown(context.Background()) }()
-        return srv.ListenAndServe()
+        if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+            return err
+        }
+        return nil
     })
 
     mgr.AddFunc("worker", func(ctx context.Context) error {
