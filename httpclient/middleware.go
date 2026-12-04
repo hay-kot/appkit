@@ -8,6 +8,16 @@ type DoerFunc func(*http.Request) (*http.Response, error)
 // Do implements [Doer].
 func (f DoerFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
+// withHeader returns a copy of req with key set to value. The request a Doer
+// receives belongs to the caller (see [http.RoundTripper]): setting headers on
+// it in place leaks them back to the caller and races when the caller reuses
+// one request across goroutines.
+func withHeader(req *http.Request, key, value string) *http.Request {
+	req = req.Clone(req.Context())
+	req.Header.Set(key, value)
+	return req
+}
+
 // BearerAuth returns a Middleware that sets `Authorization: Bearer <token>`
 // on every outgoing request. Token is resolved per-request via the supplied
 // function, so rotation is handled by returning a fresh value; empty strings
@@ -16,7 +26,7 @@ func BearerAuth(token func() string) Middleware {
 	return func(next Doer) Doer {
 		return DoerFunc(func(req *http.Request) (*http.Response, error) {
 			if t := token(); t != "" {
-				req.Header.Set("Authorization", "Bearer "+t)
+				req = withHeader(req, "Authorization", "Bearer "+t)
 			}
 			return next.Do(req)
 		})
@@ -29,7 +39,7 @@ func JSONContent() Middleware {
 	return func(next Doer) Doer {
 		return DoerFunc(func(req *http.Request) (*http.Response, error) {
 			if req.Body != nil && req.Header.Get("Content-Type") == "" {
-				req.Header.Set("Content-Type", "application/json")
+				req = withHeader(req, "Content-Type", "application/json")
 			}
 			return next.Do(req)
 		})
@@ -41,8 +51,7 @@ func JSONContent() Middleware {
 func Header(key, value string) Middleware {
 	return func(next Doer) Doer {
 		return DoerFunc(func(req *http.Request) (*http.Response, error) {
-			req.Header.Set(key, value)
-			return next.Do(req)
+			return next.Do(withHeader(req, key, value))
 		})
 	}
 }

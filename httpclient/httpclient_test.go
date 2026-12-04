@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -507,4 +508,51 @@ func TestClient_HeaderMiddlewareSetsStatic(t *testing.T) {
 	if gotUA != "appkit/1" {
 		t.Errorf("want appkit/1, got %q", gotUA)
 	}
+}
+
+func TestMiddleware_DoesNotMutateCallerRequest(t *testing.T) {
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	c := httpclient.New(nil, s.URL,
+		httpclient.BearerAuth(func() string { return "secret" }),
+		httpclient.Header("X-A", "1"),
+		httpclient.JSONContent(),
+	)
+	req, err := http.NewRequest(http.MethodPost, s.URL, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	for _, key := range []string{"Authorization", "X-A", "Content-Type"} {
+		if got := req.Header.Get(key); got != "" {
+			t.Errorf("caller's request mutated: %s=%q", key, got)
+		}
+	}
+}
+
+func TestMiddleware_ConcurrentDoWithSharedRequest(t *testing.T) {
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	c := httpclient.New(nil, s.URL, httpclient.Header("X-A", "1"))
+	tmpl, err := http.NewRequest(http.MethodGet, s.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// WithContext makes a shallow copy, so every goroutine shares tmpl's Header map.
+			req := tmpl.WithContext(context.Background())
+			if resp, err := c.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
 }
