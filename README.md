@@ -18,6 +18,7 @@ go get github.com/hay-kot/appkit
 | ------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
 | [`concurrency`](https://pkg.go.dev/github.com/hay-kot/appkit/concurrency) | `github.com/hay-kot/appkit/concurrency` | Bounded-parallel work execution with first-error-wins semantics     |
 | [`dockertest`](https://pkg.go.dev/github.com/hay-kot/appkit/dockertest)   | `github.com/hay-kot/appkit/dockertest`  | Zero-dependency Docker container harness for Go tests               |
+| [`errtrace`](https://pkg.go.dev/github.com/hay-kot/appkit/errtrace)       | `github.com/hay-kot/appkit/errtrace`    | Error wrapping with caller file, line, and function traces          |
 | [`httpclient`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient)   | `github.com/hay-kot/appkit/httpclient`  | Context-first HTTP client with composable middleware                |
 | [`mapx`](https://pkg.go.dev/github.com/hay-kot/appkit/mapx)               | `github.com/hay-kot/appkit/mapx`        | Generic mapping helpers for type conversion                         |
 | [`plugs`](https://pkg.go.dev/github.com/hay-kot/appkit/plugs)             | `github.com/hay-kot/appkit/plugs`       | Service lifecycle manager with graceful shutdown                    |
