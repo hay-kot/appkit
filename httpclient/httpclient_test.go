@@ -33,7 +33,7 @@ func TestClient_GetJoinsBaseURL(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 	})
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 
 	resp, err := c.Get(context.Background(), "/users/1")
 	if err != nil {
@@ -50,7 +50,7 @@ func TestClient_GetStripsTrailingSlashOnBase(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 	})
-	c := httpclient.New(nil, s.URL+"/")
+	c := httpclient.New(s.URL + "/")
 
 	resp, err := c.Get(context.Background(), "users")
 	if err != nil {
@@ -80,7 +80,7 @@ func TestClient_BaseURLQueryIsMergedIntoRequest(t *testing.T) {
 			s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 				gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
 			})
-			c := httpclient.New(nil, s.URL+"/api?key=k")
+			c := httpclient.New(s.URL + "/api?key=k")
 
 			resp, err := c.Get(context.Background(), tt.path)
 			if err != nil {
@@ -99,7 +99,7 @@ func TestClient_AbsoluteURLBypassesBase(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hit.Store(true)
 	})
-	c := httpclient.New(nil, "http://example.invalid")
+	c := httpclient.New("http://example.invalid")
 
 	resp, err := c.Get(context.Background(), s.URL+"/path")
 	if err != nil {
@@ -118,7 +118,7 @@ func TestClient_AbsoluteURLBypassesBaseCaseInsensitive(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hit.Store(true)
 	})
-	c := httpclient.New(nil, "http://example.invalid")
+	c := httpclient.New("http://example.invalid")
 
 	// Synthesize an upper-case scheme against the test server's address.
 	upper := "HTTP://" + strings.TrimPrefix(s.URL, "http://") + "/path"
@@ -138,7 +138,7 @@ func TestClient_PostSendsBody(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		gotBody = string(b)
 	})
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 
 	resp, err := c.Post(context.Background(), "/", strings.NewReader("hello"))
 	if err != nil {
@@ -175,7 +175,7 @@ func TestClient_VerbWrappersDispatchCorrectMethod(t *testing.T) {
 				b, _ := io.ReadAll(r.Body)
 				gotBody = string(b)
 			})
-			c := httpclient.New(nil, s.URL)
+			c := httpclient.New(s.URL)
 
 			resp, err := tc.call(c, context.Background(), "/")
 			if err != nil {
@@ -198,7 +198,7 @@ func TestClient_DoSendsThroughMiddleware(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 	})
-	c := httpclient.New(nil, s.URL, httpclient.BearerAuth(func() string { return "raw-do" }))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.BearerAuth(func() string { return "raw-do" })))
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL+"/", nil)
 	if err != nil {
@@ -218,7 +218,7 @@ func TestClient_ContextCancellationPropagates(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	})
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // immediate
@@ -237,7 +237,7 @@ func TestBearerAuth_SetsHeaderWhenTokenNonEmpty(t *testing.T) {
 	})
 
 	token := "tok-123"
-	c := httpclient.New(nil, s.URL, httpclient.BearerAuth(func() string { return token }))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.BearerAuth(func() string { return token })))
 
 	resp, err := c.Get(context.Background(), "/")
 	if err != nil {
@@ -255,7 +255,7 @@ func TestBearerAuth_EmptyTokenSkipsHeader(t *testing.T) {
 		gotAuth = r.Header.Get("Authorization")
 	})
 
-	c := httpclient.New(nil, s.URL, httpclient.BearerAuth(func() string { return "" }))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.BearerAuth(func() string { return "" })))
 	resp, err := c.Get(context.Background(), "/")
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func TestBearerAuth_TokenIsResolvedPerRequest(t *testing.T) {
 	})
 
 	current := "first"
-	c := httpclient.New(nil, s.URL, httpclient.BearerAuth(func() string { return current }))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.BearerAuth(func() string { return current })))
 
 	r1, err := c.Get(context.Background(), "/")
 	if err != nil {
@@ -300,7 +300,7 @@ func TestJSONContent_SetsDefaultContentType(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotCT = r.Header.Get("Content-Type")
 	})
-	c := httpclient.New(nil, s.URL, httpclient.JSONContent())
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.JSONContent()))
 
 	resp, err := c.Post(context.Background(), "/", strings.NewReader(`{"x":1}`))
 	if err != nil {
@@ -326,7 +326,7 @@ func TestJSONContent_DoesNotOverrideExisting(t *testing.T) {
 		})
 	}
 
-	c := httpclient.New(nil, s.URL, custom, httpclient.JSONContent())
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(custom, httpclient.JSONContent()))
 	resp, err := c.Post(context.Background(), "/", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -344,7 +344,7 @@ func TestClient_PerCallMiddlewareAppliedForSingleCall(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotHeader = r.Header.Get("X-Per-Call")
 	})
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 
 	resp, err := c.Get(context.Background(), "/", httpclient.Header("X-Per-Call", "once"))
 	if err != nil {
@@ -387,7 +387,7 @@ func TestClient_PerCallMiddlewareWrapsClientChain(t *testing.T) {
 			})
 		}
 	}
-	c := httpclient.New(nil, s.URL, appender("client"))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(appender("client")))
 
 	resp, err := c.Get(context.Background(), "/", appender("call"))
 	if err != nil {
@@ -419,7 +419,7 @@ func TestClient_PerCallMiddlewareOrderingIsOuterFirst(t *testing.T) {
 			})
 		}
 	}
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 
 	resp, err := c.Get(context.Background(), "/", appender("A"), appender("B"), appender("C"))
 	if err != nil {
@@ -438,7 +438,7 @@ func TestClient_DoAppliesPerCallMiddleware(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotHeader = r.Header.Get("X-Per-Call")
 	})
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL+"/", nil)
 	if err != nil {
@@ -475,7 +475,7 @@ func TestMiddleware_OrderingIsOuterFirst(t *testing.T) {
 		}
 	}
 
-	c := httpclient.New(nil, s.URL, mw("A"), mw("B"), mw("C"))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(mw("A"), mw("B"), mw("C")))
 	resp, err := c.Get(context.Background(), "/")
 	if err != nil {
 		t.Fatal(err)
@@ -494,7 +494,7 @@ func TestDecodeJSON_ParsesBodyAndClosesIt(t *testing.T) {
 		}
 	})
 
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 	resp, err := c.Get(context.Background(), "/") //nolint:bodyclose // DecodeJSON closes
 	if err != nil {
 		t.Fatal(err)
@@ -518,7 +518,7 @@ func TestDecodeJSON_DrainsBodySoConnectionIsReused(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		_, _ = w.Write([]byte("\n"))
 	})
-	c := httpclient.New(s.Client(), s.URL)
+	c := httpclient.New(s.URL, httpclient.WithHTTPClient(s.Client()))
 
 	var reused []bool
 	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
@@ -562,7 +562,7 @@ func TestClient_HeaderMiddlewareSetsStatic(t *testing.T) {
 		gotUA = r.Header.Get("User-Agent")
 	})
 
-	c := httpclient.New(nil, s.URL, httpclient.Header("User-Agent", "appkit/1"))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.Header("User-Agent", "appkit/1")))
 	resp, err := c.Get(context.Background(), "/")
 	if err != nil {
 		t.Fatal(err)
@@ -578,7 +578,7 @@ func TestJSONContent_SkipsEmptyBody(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotCT = r.Header.Get("Content-Type")
 	})
-	c := httpclient.New(nil, s.URL, httpclient.JSONContent())
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.JSONContent()))
 
 	// http.NewRequest turns an empty reader into http.NoBody, not nil.
 	resp, err := c.Post(context.Background(), "/", strings.NewReader(""))
@@ -593,11 +593,11 @@ func TestJSONContent_SkipsEmptyBody(t *testing.T) {
 
 func TestMiddleware_DoesNotMutateCallerRequest(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
-	c := httpclient.New(nil, s.URL,
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(
 		httpclient.BearerAuth(func() string { return "secret" }),
 		httpclient.Header("X-A", "1"),
 		httpclient.JSONContent(),
-	)
+	))
 	req, err := http.NewRequest(http.MethodPost, s.URL, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
@@ -617,7 +617,7 @@ func TestMiddleware_DoesNotMutateCallerRequest(t *testing.T) {
 
 func TestMiddleware_ConcurrentDoWithSharedRequest(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
-	c := httpclient.New(nil, s.URL, httpclient.Header("X-A", "1"))
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(httpclient.Header("X-A", "1")))
 	tmpl, err := http.NewRequest(http.MethodGet, s.URL, nil)
 	if err != nil {
 		t.Fatal(err)

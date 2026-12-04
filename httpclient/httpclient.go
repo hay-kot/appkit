@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Doer is the minimal interface needed to dispatch an HTTP request. Both
@@ -31,26 +33,51 @@ type Client struct {
 	base string
 	// query holds the base URL's query parameters, kept apart from base so
 	// that paths join onto the base path, not onto the query string.
-	query url.Values
-	doer  Doer
+	query      url.Values
+	doer       Doer
+	httpClient *http.Client
+	mws        []Middleware
 }
 
-// New constructs a Client dispatching via the given http.Client (nil means
-// [http.DefaultClient]) with baseURL prepended to relative request paths.
+// DefaultTimeout is the timeout of the *http.Client that [New] creates when
+// no [WithHTTPClient] option is given.
+const DefaultTimeout = 30 * time.Second
+
+// Option configures a [Client] in [New].
+type Option func(*Client)
+
+// WithHTTPClient makes the Client send requests with hc. The Client uses hc
+// as is and never changes it. A nil hc keeps the default.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *Client) { c.httpClient = hc }
+}
+
+// WithMiddleware adds mws to the Client's middleware chain. Middlewares run
+// in the order given, across all WithMiddleware options; the first runs
+// closest to the caller (outermost wrapper).
+func WithMiddleware(mws ...Middleware) Option {
+	return func(c *Client) { c.mws = append(c.mws, mws...) }
+}
+
+// New returns a Client that joins baseURL with relative request paths.
 // Query parameters on baseURL are added to every relative request; a
 // parameter that the request path also sets keeps the path's value.
-// Middlewares are applied in the order given; the first runs closest to the
-// caller (outermost wrapper).
-func New(httpClient *http.Client, baseURL string, mws ...Middleware) *Client {
-	if httpClient == nil {
-		httpClient = http.DefaultClient
+//
+// Without [WithHTTPClient], the Client owns an *http.Client with
+// [DefaultTimeout] and [http.DefaultTransport].
+func New(baseURL string, opts ...Option) *Client {
+	c := &Client{}
+	for _, opt := range opts {
+		opt(c)
+	}
+	if c.httpClient == nil {
+		c.httpClient = &http.Client{Timeout: DefaultTimeout}
 	}
 	base, query := splitBaseQuery(baseURL)
-	return &Client{
-		base:  strings.TrimRight(base, "/"),
-		query: query,
-		doer:  wrap(httpClient, mws),
-	}
+	c.base = strings.TrimRight(base, "/")
+	c.query = query
+	c.doer = wrap(c.httpClient, c.mws)
+	return c
 }
 
 // splitBaseQuery separates the query string from baseURL. It returns baseURL
@@ -102,11 +129,35 @@ func (c *Client) Delete(ctx context.Context, path string, mws ...Middleware) (*h
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader, mws []Middleware) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.url(path), body)
+	req, err := c.NewRequest(ctx, method, path, body)
 	if err != nil {
 		return nil, err
 	}
 	return wrap(c.doer, mws).Do(req)
+}
+
+// NewRequest returns a request for method and path, with path joined to the
+// base URL as the verb methods do. Send it with [Client.Do]. When body is a
+// *bytes.Buffer, *bytes.Reader, or *strings.Reader, the request has GetBody
+// set, so [Retry] and redirects can send the body again.
+func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	return http.NewRequestWithContext(ctx, method, c.url(path), body)
+}
+
+// Pathf formats a path like [fmt.Sprintf] and escapes every string argument
+// with [url.PathEscape] first, so an ID that contains "/" or "?" stays one
+// path segment. Arguments of other types are formatted as they are.
+//
+//	httpclient.Pathf("/users/%s/repos", name)
+func Pathf(format string, args ...any) string {
+	escaped := make([]any, len(args))
+	for i, arg := range args {
+		if s, ok := arg.(string); ok {
+			arg = url.PathEscape(s)
+		}
+		escaped[i] = arg
+	}
+	return fmt.Sprintf(format, escaped...)
 }
 
 // wrap applies mws to base in registration order: the first middleware is

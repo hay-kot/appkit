@@ -17,7 +17,7 @@ func TestDecodeJSON_NonSuccessStatusReturnsStatusError(t *testing.T) {
 				w.WriteHeader(code)
 				_, _ = w.Write([]byte(`{"id":1,"name":"from error body"}`))
 			})
-			resp, err := httpclient.New(nil, s.URL).Get(context.Background(), "/") //nolint:bodyclose // DecodeJSON closes
+			resp, err := httpclient.New(s.URL).Get(context.Background(), "/") //nolint:bodyclose // DecodeJSON closes
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +45,7 @@ func TestDecodeJSON_SuccessStatusesDecode(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":2}`))
 	})
-	resp, err := httpclient.New(nil, s.URL).Get(context.Background(), "/") //nolint:bodyclose // DecodeJSON closes
+	resp, err := httpclient.New(s.URL).Get(context.Background(), "/") //nolint:bodyclose // DecodeJSON closes
 	if err != nil {
 		t.Fatal(err)
 	}

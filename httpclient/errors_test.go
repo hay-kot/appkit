@@ -105,7 +105,7 @@ func TestCheckStatus(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"message":"slow down"}`))
 	})
-	c := httpclient.New(nil, s.URL)
+	c := httpclient.New(s.URL)
 	ctx := context.Background()
 
 	resp, err := c.Get(ctx, "/ok")
@@ -150,7 +150,7 @@ func TestStatusError_BodyKeeps64KiB(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write([]byte(big))
 	})
-	resp, err := httpclient.New(nil, s.URL).Get(context.Background(), "/") //nolint:bodyclose // CheckStatus closes
+	resp, err := httpclient.New(s.URL).Get(context.Background(), "/") //nolint:bodyclose // CheckStatus closes
 	if err != nil {
 		t.Fatal(err)
 	}

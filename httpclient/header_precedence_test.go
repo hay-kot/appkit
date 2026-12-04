@@ -18,7 +18,7 @@ func headerServer(t *testing.T, key string, got *string) string {
 
 func TestHeader_PerCallOverridesClient(t *testing.T) {
 	var got string
-	c := httpclient.New(nil, headerServer(t, "X-Env", &got), httpclient.Header("X-Env", "client"))
+	c := httpclient.New(headerServer(t, "X-Env", &got), httpclient.WithMiddleware(httpclient.Header("X-Env", "client")))
 
 	resp, err := c.Get(context.Background(), "/", httpclient.Header("X-Env", "call"))
 	if err != nil {
@@ -33,7 +33,7 @@ func TestHeader_PerCallOverridesClient(t *testing.T) {
 func TestHeader_RequestHeaderOverridesClient(t *testing.T) {
 	var got string
 	url := headerServer(t, "X-Env", &got)
-	c := httpclient.New(nil, url, httpclient.Header("X-Env", "client"))
+	c := httpclient.New(url, httpclient.WithMiddleware(httpclient.Header("X-Env", "client")))
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	if err != nil {
@@ -52,8 +52,7 @@ func TestHeader_RequestHeaderOverridesClient(t *testing.T) {
 
 func TestBearerAuth_PerCallOverridesClient(t *testing.T) {
 	var got string
-	c := httpclient.New(nil, headerServer(t, "Authorization", &got),
-		httpclient.BearerAuth(func() string { return "client-token" }))
+	c := httpclient.New(headerServer(t, "Authorization", &got), httpclient.WithMiddleware(httpclient.BearerAuth(func() string { return "client-token" })))
 
 	resp, err := c.Get(context.Background(), "/",
 		httpclient.BearerAuth(func() string { return "call-token" }))
