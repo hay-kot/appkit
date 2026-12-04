@@ -39,11 +39,9 @@ func Annotate(s string) error {
 //	println(err.Error())
 //	// output: relative/path/filename.go:41 CreateUser: users prefix: wrapped error text
 //
-// Note:
-//   - If the first argument is an empty string Annotatef will return nil.
-//   - If the args slice is empty Annotatef will return nil.
+// If s is empty, Annotatef returns nil.
 func Annotatef(s string, args ...any) error {
-	if s == "" || len(args) == 0 {
+	if s == "" {
 		return nil
 	}
 

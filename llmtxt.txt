@@ -149,7 +149,7 @@ locations.
 ### Annotate (plain errors with a location prefix)
 
     func Annotate(s string) error                          // like errors.New
-    func Annotatef(s string, args ...any) error            // like fmt.Errorf; nil if s == "" or no args
+    func Annotatef(s string, args ...any) error            // like fmt.Errorf; nil only if s == ""
 
 Returns a standard error whose message starts with "file:line Func: ".
 
