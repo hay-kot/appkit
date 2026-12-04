@@ -38,7 +38,7 @@ func BearerAuth(token func() string) Middleware {
 func JSONContent() Middleware {
 	return func(next Doer) Doer {
 		return DoerFunc(func(req *http.Request) (*http.Response, error) {
-			if req.Body != nil && req.Header.Get("Content-Type") == "" {
+			if req.Body != nil && req.Body != http.NoBody && req.Header.Get("Content-Type") == "" {
 				req = withHeader(req, "Content-Type", "application/json")
 			}
 			return next.Do(req)

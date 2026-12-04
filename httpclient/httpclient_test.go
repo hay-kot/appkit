@@ -573,6 +573,24 @@ func TestClient_HeaderMiddlewareSetsStatic(t *testing.T) {
 	}
 }
 
+func TestJSONContent_SkipsEmptyBody(t *testing.T) {
+	var gotCT string
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+	})
+	c := httpclient.New(nil, s.URL, httpclient.JSONContent())
+
+	// http.NewRequest turns an empty reader into http.NoBody, not nil.
+	resp, err := c.Post(context.Background(), "/", strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if gotCT != "" {
+		t.Errorf("Content-Type set on empty body: %q", gotCT)
+	}
+}
+
 func TestMiddleware_DoesNotMutateCallerRequest(t *testing.T) {
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
 	c := httpclient.New(nil, s.URL,
