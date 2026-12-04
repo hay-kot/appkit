@@ -4,25 +4,22 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/hay-kot/appkit/retry"
 )
 
 // BackoffFunc returns the wait duration before retry attempt n (0-indexed for
 // the first delay, i.e. after the first failure). Return 0 or negative for no
-// delay.
-type BackoffFunc func(attempt int) time.Duration
+// delay. It is the same type as [retry.Backoff], so the backoffs from package
+// retry work here too.
+type BackoffFunc = retry.Backoff
+
+var defaultBackoff = retry.Exponential(100*time.Millisecond, 5*time.Second)
 
 // DefaultBackoff is exponential: 100ms, 200ms, 400ms, ... capped at 5s. It is
-// deterministic; callers who want jitter should pass their own [BackoffFunc].
-func DefaultBackoff(attempt int) time.Duration {
-	if attempt < 0 {
-		return 0
-	}
-	d := 100 * time.Millisecond * (1 << uint(attempt))
-	if d <= 0 || d > 5*time.Second {
-		return 5 * time.Second
-	}
-	return d
-}
+// deterministic; callers who want jitter should pass their own [BackoffFunc],
+// for example retry.Jitter(plugs.DefaultBackoff).
+func DefaultBackoff(attempt int) time.Duration { return defaultBackoff(attempt) }
 
 type managerOpts struct {
 	signals     []os.Signal
@@ -53,12 +50,13 @@ func WithSignals(sigs ...os.Signal) Option {
 
 // WithTimeout sets how long [Manager.Start] waits for plugins to exit after
 // shutdown is signalled. Defaults to 5s. Exceeding the timeout causes Start to
-// return with context.DeadlineExceeded aggregated into its error.
+// return with context.DeadlineExceeded aggregated into its error. A zero or
+// negative d waits with no limit.
 func WithTimeout(d time.Duration) Option {
 	return func(o *managerOpts) { o.timeout = d }
 }
 
-// WithLogger configures structured logging. Defaults to [applog.Nop].
+// WithLogger configures structured logging. Defaults to [Nop].
 func WithLogger(l Logger) Option {
 	return func(o *managerOpts) {
 		if l == nil {
@@ -71,7 +69,7 @@ func WithLogger(l Logger) Option {
 // WithMaxAttempts caps the total number of times a failing plugin will be
 // run. A value of 1 (the default) means run once with no retries; 2 means
 // run and retry once on failure; and so on. Non-positive values are treated
-// as 1.
+// as 1. A plugin can return retry.Permanent(err) to stop retries early.
 func WithMaxAttempts(n int) Option {
 	return func(o *managerOpts) { o.maxAttempts = n }
 }

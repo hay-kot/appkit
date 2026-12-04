@@ -212,3 +212,19 @@ func TestForEachMergeResults_EmptyJobs(t *testing.T) {
 		t.Errorf("want nil, got %v", got)
 	}
 }
+
+func TestForEach_ParentCancelAfterAllJobsDoneReturnsNil(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var done atomic.Int64
+	err := concurrency.ForEach(parent, 2, 2, func(context.Context, int) error {
+		if done.Add(1) == 2 {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("all jobs completed without error, got %v", err)
+	}
+}

@@ -3,7 +3,7 @@
 > github.com/hay-kot/appkit
 
 Zero-dependency Go utility library providing reusable packages for building
-applications. All packages are independent and can be imported individually.
+applications. Each package can be imported on its own; plugs uses retry.
 
 Install: go get github.com/hay-kot/appkit
 
@@ -40,11 +40,12 @@ slice. Discards partial results on error.
     func (p *Pool) Close()
 
 Fixed-size worker pool with bounded job queue. Submit blocks when the queue
-is full; TrySubmit returns false instead. Close waits for in-flight jobs to
-finish.
+is full; TrySubmit returns false instead. Close cancels the job ctx, runs
+every job still in the queue, and waits for all workers to exit. Do not call
+Close from inside a job: it never returns.
 
     type Job func(ctx context.Context)
-    type PoolOption func(*poolConfig)
+    type PoolOption func(*Pool)
     func WithPanicHandler(fn func(recovered any)) PoolOption
 
 Example:
@@ -82,6 +83,7 @@ registers tb.Cleanup for automatic teardown.
         Labels   map[string]string
         Wait     Wait              // readiness check
         Platform string            // e.g. "linux/amd64"
+        BindHost string            // host interface for published ports; default "127.0.0.1"
     }
 
 ### Container
@@ -91,6 +93,7 @@ registers tb.Cleanup for automatic teardown.
         Name string
     }
     func (c *Container) Host() string
+    func (c *Container) InternalIP(ctx context.Context) (string, error)
     func (c *Container) MappedPort(ctx context.Context, containerPort string) (string, error)
     func (c *Container) Endpoint(ctx context.Context, containerPort string) (string, error)
     func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error)
@@ -153,9 +156,15 @@ handling) without hiding net/http semantics.
     func JSONContent() Middleware
     func Header(key, value string) Middleware
 
+Middlewares run outer-first: per-call middleware, then client middleware.
+BearerAuth, JSONContent, and Header set a header only when the request does
+not have it yet, so the value closest to the caller wins: the request's own
+header, then per-call middleware, then client middleware.
+
 ### Helpers
 
-    func DecodeJSON[T any](r *http.Response) (T, error)
+    func DecodeJSON[T any](r *http.Response) (T, error)  // non-2xx: zero T and *StatusError
+    type StatusError struct { StatusCode int; Status string; Body []byte } // Body: first 4 KiB
     func JSONBody(v any) *bytes.Reader
 
 Example:
@@ -170,6 +179,10 @@ Example:
         return err
     }
     result, err := httpclient.DecodeJSON[Item](resp)
+    var se *httpclient.StatusError
+    if errors.As(err, &se) && se.StatusCode == http.StatusConflict {
+        // se.Body holds the API's error payload
+    }
 
 ---
 
@@ -214,6 +227,11 @@ and coordinates graceful shutdown on signals or explicit Shutdown calls.
     }
     func PluginFunc(name string, start func(ctx context.Context) error) Plugin
 
+Shutdown errors: after ctx is done, returning nil or an error that matches
+ctx.Err() (Canceled or DeadlineExceeded, wrapped or not) is a clean exit. Any
+other error is reported by Start, even after ctx is done, and errors after ctx
+is done are never retried. Filter sentinels such as http.ErrServerClosed.
+
 ### Manager
 
     func New(opts ...Option) *Manager
@@ -222,21 +240,25 @@ and coordinates graceful shutdown on signals or explicit Shutdown calls.
     func (m *Manager) Start(ctx context.Context) error
     func (m *Manager) Shutdown()
 
+A Manager can be reused for sequential Start calls. Start returns
+ErrManagerAlreadyStarted while plugins from an earlier run still run, which
+includes the time after a shutdown timeout until those plugins exit.
+
 ### Options
 
     func WithSignals(sigs ...os.Signal) Option    // default: SIGINT, SIGTERM
-    func WithTimeout(d time.Duration) Option       // default: 5s
+    func WithTimeout(d time.Duration) Option       // default: 5s; d <= 0 waits with no limit
     func WithLogger(l Logger) Option
-    func WithMaxAttempts(n int) Option             // default: 1 (no retries)
+    func WithMaxAttempts(n int) Option             // default: 1 (no retries); retry.Permanent(err) stops early
     func WithBackoff(fn BackoffFunc) Option
 
-    type BackoffFunc func(attempt int) time.Duration
+    type BackoffFunc = retry.Backoff               // retry.Exponential, Constant, Jitter all work
     func DefaultBackoff(attempt int) time.Duration // exponential: 100ms..5s
 
 ### Error Types
 
     var ErrManagerAlreadyStarted
-    type PluginErrors []error
+    type PluginErrors struct{ Errors []error }
     type PanicError struct { Name string; Value any }
 
 Example:
@@ -249,7 +271,10 @@ Example:
     mgr.AddFunc("http", func(ctx context.Context) error {
         srv := &http.Server{Addr: ":8080", Handler: mux}
         go func() { <-ctx.Done(); srv.Shutdown(context.Background()) }()
-        return srv.ListenAndServe()
+        if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+            return err
+        }
+        return nil
     })
 
     mgr.AddFunc("worker", func(ctx context.Context) error {
@@ -262,19 +287,65 @@ Example:
 
 ---
 
+## Package: retry
+
+Import: github.com/hay-kot/appkit/retry
+
+Calls a function until it succeeds, waiting between attempts. The wait ends
+early when ctx is done.
+
+### Do
+
+    func Do(ctx context.Context, fn func(ctx context.Context) error, opts ...Option) error
+    func WithAttempts(n int) Option        // total calls incl. the first; default 3; n <= 0 = no limit
+    func WithBackoff(b Backoff) Option     // default Exponential(100ms, 5s)
+    func WithOnRetry(fn func(attempt int, err error, wait time.Duration)) Option // attempt is 1-based
+    func Permanent(err error) error        // fn returns it (wrapped or not) to stop retrying
+
+Do calls fn at least once. It returns nil on success. Otherwise:
+- fn returned a Permanent error: that error, as fn returned it
+- fn failed after ctx was done: fn's error, unchanged, no retry
+- attempts ran out: the last error, unchanged
+- ctx done during a wait: an error wrapping both ctx.Err() and the last error
+
+### Backoff
+
+    type Backoff func(attempt int) time.Duration // attempt 0 = wait after the first failure
+    func Exponential(base, maxWait time.Duration) Backoff // base, 2*base, ... capped; maxWait <= 0 = no cap
+    func Constant(d time.Duration) Backoff
+    func Jitter(b Backoff) Backoff         // random wait in [d/2, d]
+
+Example:
+
+    err := retry.Do(ctx, func(ctx context.Context) error {
+        return db.PingContext(ctx)
+    },
+        retry.WithAttempts(5),
+        retry.WithBackoff(retry.Jitter(retry.Exponential(200*time.Millisecond, 5*time.Second))),
+        retry.WithOnRetry(func(attempt int, err error, wait time.Duration) {
+            log.Warn("db not ready", "attempt", attempt, "wait", wait, "err", err)
+        }),
+    )
+
+---
+
 ## Package: secret
 
 Import: github.com/hay-kot/appkit/secret
 
-String type that resolves secrets from environment variables, files, or
+Type that resolves secrets from environment variables, files, or
 caller-registered sources during unmarshaling. Safe for use in config
-structs — String() and MarshalText/JSON always return "[redacted]".
+structs — String() and MarshalText/JSON always return "[redacted]", and fmt
+prints no secret even from an unexported struct field.
 
 ### Secret
 
-    type Secret struct{ ... }
-    func (s Secret) Value() string              // panics if not unmarshaled
+    type Secret struct{ ... }                   // not comparable with ==; compare Value()
+    func New(value string) Secret               // holds value as-is, no prefix resolution
+    func (s Secret) Value() string              // resolved value; a zero Secret returns ""
     func (s Secret) String() string             // always "[redacted]"
+    func (s Secret) GoString() string           // always "[redacted]", so %#v is safe
+    func (s Secret) Format(f fmt.State, verb rune) // every verb, including %d and %x, prints "[redacted]"
     func (s Secret) MarshalText() ([]byte, error)
     func (s *Secret) UnmarshalText([]byte) error
     func (s Secret) MarshalJSON() ([]byte, error)
@@ -283,10 +354,10 @@ structs — String() and MarshalText/JSON always return "[redacted]".
 ### Resolvers
 
     type Resolver func(value string) (string, error)
-    func Register(prefix string, fn Resolver)
+    func Register(prefix string, fn Resolver)   // call from init(); panics on "", ':' in prefix, nil fn, or duplicate
 
 Built-in prefixes:
-- "env:VAR_NAME"   — reads os.Getenv(VAR_NAME)
+- "env:VAR_NAME"   — reads VAR_NAME; unmarshal fails if it is unset
 - "file:/path"     — reads file contents, strips trailing newlines
 - plain strings    — passed through as-is
 
@@ -302,3 +373,60 @@ Example (YAML/JSON config):
 
     cfg.DatabaseURL.Value() // returns the resolved environment variable
     fmt.Println(cfg.APIKey) // prints "[redacted]"
+
+---
+
+## Package: stackerr
+
+Import: github.com/hay-kot/appkit/stackerr
+
+Error wrapping that records the caller's file, line, and function. Traceable
+errors implement Error and Unwrap, so errors.Is and errors.As work as usual.
+Error() returns only the message; use TraceString or MarshalStack to see
+locations.
+
+### Creating and wrapping
+
+    func New(msg string, args ...any) error                // like fmt.Errorf, with caller location
+    func Wrap(err error) error                             // nil if err is nil; message is err.Error()
+    func Wrapf(err error, msg string, args ...any) error   // nil if err is nil
+    func IsTraceable(err error) bool
+
+    // Deprecated aliases kept for compatibility with httpkit/errtrace:
+    func Trace(msg string, args ...any) error              // use New
+    func TraceWrap(err error, msg string, args ...any) error // use Wrapf
+
+### Annotate (plain errors with a location prefix)
+
+    func Annotate(s string) error                          // like errors.New
+    func Annotatef(s string, args ...any) error            // like fmt.Errorf; nil only if s == ""
+
+Returns a standard error whose message starts with "file:line Func: ".
+
+### Inspecting
+
+    func TraceString(err error) string                     // multi-line, ANSI-colored trace of the chain
+    func MarshalStack(err error) any                       // []frame{error, source, line, func}; for zerolog's ErrorStackMarshaler
+    func TraceData(err error) (*StackTraceData, error)     // first traceable error in the chain
+
+    type StackTraceData struct { Message, File, Function string; Line int; Cause error }
+    func (s *StackTraceData) Loc() string                  // "file:line function"
+
+TraceString and MarshalStack walk the whole error tree depth-first, including
+every error inside errors.Join and fmt.Errorf with more than one %w.
+
+### Path cleaning
+
+    var OverrideCleaner func(path string) string           // default: full path
+    func RelativeCleaner() func(path string) string        // strips the current working directory
+
+Example:
+
+    stackerr.OverrideCleaner = stackerr.RelativeCleaner()
+
+    if err := repo.Save(ctx, u); err != nil {
+        return stackerr.Wrapf(err, "save user %s", u.ID)
+    }
+
+    // zerolog integration
+    zerolog.ErrorStackMarshaler = stackerr.MarshalStack

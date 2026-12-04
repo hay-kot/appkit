@@ -29,8 +29,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -58,8 +60,9 @@ type Options struct {
 	Cmd []string
 
 	// Ports lists container ports to publish, e.g. "5432/tcp" or "6379".
-	// Each port is published to 127.0.0.1 on an ephemeral host port chosen
-	// by Docker. Use [Container.MappedPort] to resolve the assignment.
+	// Each port is published to [Options.BindHost] (127.0.0.1 by default) on
+	// an ephemeral host port chosen by Docker. Use [Container.MappedPort] or
+	// [Container.Endpoint] to resolve the assignment.
 	Ports []string
 
 	// Labels are added to the container alongside [LabelKey].
@@ -112,8 +115,23 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 	if bindHost == "" {
 		bindHost = "127.0.0.1"
 	}
+	bindHost = strings.TrimSuffix(strings.TrimPrefix(bindHost, "["), "]")
+	publishHost := bindHost
+	if strings.Contains(bindHost, ":") {
+		// docker -p splits on ":", so an IPv6 host must carry brackets.
+		publishHost = "[" + bindHost + "]"
+	}
 
-	args := []string{"run", "-d", "--name", name, "--label", LabelKey + "=1"}
+	cidDir, err := os.MkdirTemp("", "dockertest-cid-")
+	if err != nil {
+		return nil, fmt.Errorf("dockertest: create cidfile dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(cidDir) }()
+	// docker refuses to overwrite an existing cidfile, so the path points into
+	// a fresh directory rather than at a pre-created temp file.
+	cidFile := filepath.Join(cidDir, "cid")
+
+	args := []string{"run", "-d", "--cidfile", cidFile, "--name", name, "--label", LabelKey + "=1"}
 	for k, v := range opts.Labels {
 		args = append(args, "--label", k+"="+v)
 	}
@@ -121,7 +139,7 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 		args = append(args, "-e", k+"="+v)
 	}
 	for _, p := range opts.Ports {
-		args = append(args, "-p", bindHost+"::"+normalizePort(p))
+		args = append(args, "-p", publishHost+"::"+normalizePort(p))
 	}
 	if opts.Platform != "" {
 		args = append(args, "--platform", opts.Platform)
@@ -131,10 +149,12 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	if err != nil {
-		// docker run -d may have created the container before the CLI was
-		// killed (e.g. ctx deadline during image pull). Best-effort cleanup
-		// by name so callers never see a half-created orphan.
-		_, _ = exec.Command("docker", "rm", "-f", name).CombinedOutput()
+		// docker run -d may have created the container before it failed or
+		// was killed. Remove it by the ID from --cidfile, never by name: on a
+		// name conflict the name belongs to someone else's container.
+		if id, rerr := os.ReadFile(cidFile); rerr == nil && len(bytes.TrimSpace(id)) > 0 {
+			_, _ = exec.Command("docker", "rm", "-f", string(bytes.TrimSpace(id))).CombinedOutput()
+		}
 		return nil, fmt.Errorf("dockertest: docker run: %w: %s", err, bytes.TrimSpace(out))
 	}
 
@@ -215,19 +235,22 @@ func (c *Container) Host() string {
 // This is useful in Docker-in-Docker (DinD) or containerized CI environments
 // where the host's loopback interface is unreachable. The returned IP can be
 // dialed directly using the container port (not the mapped host port).
+//
+// When the container is attached to more than one network, InternalIP returns
+// the first non-empty address, with networks ordered by name.
 func (c *Container) InternalIP(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(ctx, "docker", "inspect",
-		"-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+		"-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}\n{{end}}",
 		c.Name,
 	).Output()
 	if err != nil {
-		return "", fmt.Errorf("dockertest: docker inspect %s: %w", c.Name, err)
+		return "", fmt.Errorf("dockertest: docker inspect %s: %w", c.Name, withStderr(err))
 	}
-	ip := strings.TrimSpace(string(out))
-	if ip == "" {
+	ips := strings.Fields(string(out))
+	if len(ips) == 0 {
 		return "", fmt.Errorf("dockertest: no internal IP for %s", c.Name)
 	}
-	return ip, nil
+	return ips[0], nil
 }
 
 // MappedPort returns the host port assigned to containerPort. containerPort
@@ -244,7 +267,7 @@ func (c *Container) MappedPort(ctx context.Context, containerPort string) (strin
 
 	out, err := exec.CommandContext(ctx, "docker", "port", c.Name, key).Output()
 	if err != nil {
-		return "", fmt.Errorf("dockertest: docker port %s %s: %w", c.Name, key, err)
+		return "", fmt.Errorf("dockertest: docker port %s %s: %w", c.Name, key, withStderr(err))
 	}
 
 	line, _, _ := strings.Cut(string(out), "\n")
@@ -271,7 +294,7 @@ func (c *Container) Endpoint(ctx context.Context, containerPort string) (string,
 	if err != nil {
 		return "", err
 	}
-	return c.Host() + ":" + p, nil
+	return net.JoinHostPort(c.Host(), p), nil
 }
 
 // ExecResult is the outcome of a [Container.Exec] call.
@@ -285,8 +308,11 @@ type ExecResult struct {
 }
 
 // Exec runs cmd inside the container via docker exec. A non-zero exit code
-// is reported through the returned [ExecResult]; err is non-nil only when
-// docker itself failed to invoke the command.
+// is reported through the returned [ExecResult], including exit codes from
+// docker exec itself (e.g. when the container does not exist; the reason is
+// in Stderr). err is non-nil when the docker CLI could not be started or when
+// ctx is done before the command finishes; in the latter case err wraps
+// ctx.Err().
 func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error) {
 	args := append([]string{"exec", c.Name}, cmd...)
 	ecmd := exec.CommandContext(ctx, "docker", args...)
@@ -301,6 +327,9 @@ func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error)
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			res.ExitCode = ee.ExitCode()
+			if cerr := ctx.Err(); cerr != nil {
+				return res, fmt.Errorf("dockertest: docker exec: %w", cerr)
+			}
 			return res, nil
 		}
 		return res, fmt.Errorf("dockertest: docker exec: %w", err)
@@ -341,13 +370,27 @@ func (l *logsReader) Close() error {
 }
 
 // Terminate stops and removes the container. It is safe to call more than
-// once; subsequent calls return an error from docker rm.
+// once: docker rm -f treats a missing container as success, so later calls
+// return nil. An error means the docker CLI failed, e.g. the daemon is
+// unreachable or ctx is done.
 func (c *Container) Terminate(ctx context.Context) error {
 	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", c.Name).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("dockertest: docker rm: %w: %s", err, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+// withStderr appends the stderr that [exec.Cmd.Output] captured to err, since
+// the exit status alone does not say why docker failed.
+func withStderr(err error) error {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if msg := bytes.TrimSpace(ee.Stderr); len(msg) > 0 {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+	}
+	return err
 }
 
 func normalizePort(p string) string {

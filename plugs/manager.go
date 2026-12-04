@@ -2,7 +2,6 @@ package plugs
 
 import (
 	"context"
-	"errors"
 	"os/signal"
 	"sync"
 	"time"
@@ -11,8 +10,10 @@ import (
 // Manager runs a group of [Plugin]s concurrently and coordinates shutdown.
 //
 // A single Manager may be reused across sequential [Manager.Start] calls; the
-// shutdown signal is re-armed on each run. Overlapping Start calls return
-// [ErrManagerAlreadyStarted].
+// shutdown signal is re-armed on each run. Start returns
+// [ErrManagerAlreadyStarted] while an earlier run is active. A run stays
+// active until all of its plugins exit, which can be after its Start returned
+// with a shutdown timeout.
 type Manager struct {
 	mu       sync.Mutex
 	started  bool
@@ -62,8 +63,8 @@ func (m *Manager) Shutdown() {
 // context cancelling, one of the configured signals firing, [Manager.Shutdown]
 // being called, or a plugin returning an error.
 //
-// Returns nil on clean shutdown, [ErrManagerAlreadyStarted] if an earlier
-// Start has not yet returned, or a *[PluginErrors] aggregating any plugin
+// Returns nil on clean shutdown, [ErrManagerAlreadyStarted] if plugins from
+// an earlier Start are still running, or a *[PluginErrors] aggregating any plugin
 // failures (including a shutdown timeout if plugins fail to exit within
 // WithTimeout).
 func (m *Manager) Start(ctx context.Context) error {
@@ -71,22 +72,40 @@ func (m *Manager) Start(ctx context.Context) error {
 	if !ok {
 		return ErrManagerAlreadyStarted
 	}
-	defer m.releaseStarted()
 
-	ctx, cancel := signal.NotifyContext(ctx, m.opts.signals...)
+	// signal.NotifyContext with no signals relays every signal, so an empty
+	// list has to skip it to mean "no signal handling".
+	var cancel context.CancelFunc
+	if len(m.opts.signals) > 0 {
+		ctx, cancel = signal.NotifyContext(ctx, m.opts.signals...)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
 
 	var (
-		errsMu sync.Mutex
-		errs   []error
+		errsMu    sync.Mutex
+		errs      []error
+		collected bool
 	)
 	addErr := func(err error) {
-		if err == nil || errors.Is(err, context.Canceled) {
+		if err == nil {
 			return
 		}
 		errsMu.Lock()
+		defer errsMu.Unlock()
+		// A plugin that outlives the shutdown timeout can fail after Start
+		// has built its result; that error has no caller left to receive it.
+		if collected {
+			return
+		}
 		errs = append(errs, err)
-		errsMu.Unlock()
+	}
+	collectErrs := func() []error {
+		errsMu.Lock()
+		defer errsMu.Unlock()
+		collected = true
+		return errs
 	}
 
 	plugins := m.snapshotPlugins()
@@ -102,8 +121,12 @@ func (m *Manager) Start(ctx context.Context) error {
 			}
 		}(p)
 	}
+	// The run ends when the plugins exit, not when Start returns: after a
+	// shutdown timeout they may still be running, and a new Start must not
+	// launch them a second time.
 	go func() {
 		wg.Wait()
+		m.releaseStarted()
 		close(done)
 	}()
 
@@ -119,11 +142,15 @@ func (m *Manager) Start(ctx context.Context) error {
 	case <-done:
 	case <-ctx.Done():
 		m.opts.log.Info("plugs: shutting down", "cause", context.Cause(ctx))
-		timer := time.NewTimer(m.opts.timeout)
-		defer timer.Stop()
+		var expired <-chan time.Time // nil blocks forever: no limit
+		if m.opts.timeout > 0 {
+			timer := time.NewTimer(m.opts.timeout)
+			defer timer.Stop()
+			expired = timer.C
+		}
 		select {
 		case <-done:
-		case <-timer.C:
+		case <-expired:
 			m.opts.log.Warn("plugs: timeout waiting for plugins to stop",
 				"timeout", m.opts.timeout,
 			)
@@ -131,10 +158,11 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 	}
 
-	if len(errs) == 0 {
+	result := collectErrs()
+	if len(result) == 0 {
 		return nil
 	}
-	return &PluginErrors{Errors: errs}
+	return &PluginErrors{Errors: result}
 }
 
 // claimStarted atomically marks the manager as running and arms a fresh

@@ -115,7 +115,9 @@ func TestManager_SecondStartReturnsErrAlreadyStarted(t *testing.T) {
 	}
 
 	cancel()
-	<-errCh
+	if err := <-errCh; err != nil {
+		t.Errorf("first Start: expected nil after cancel, got %v", err)
+	}
 }
 
 // When a plugin's ctx is cancelled and it returns ctx.Err(), the manager
@@ -166,6 +168,36 @@ func TestManager_TimeoutWhenPluginDoesNotExit(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Start did not return")
+	}
+}
+
+func TestManager_LateErrorAfterTimeoutDoesNotRace(t *testing.T) {
+	mgr := newTestManager(t, plugs.WithTimeout(5*time.Millisecond))
+
+	exited := make(chan struct{})
+	mgr.AddFunc("slow", func(ctx context.Context) error {
+		defer close(exited)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		return errors.New("late failure")
+	})
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		mgr.Shutdown()
+	}()
+
+	err := mgr.Start(context.Background())
+	<-exited
+	// The manager records the plugin error after the plugin returns, so give
+	// that write time to happen while the race detector still watches.
+	time.Sleep(10 * time.Millisecond)
+
+	var pe *plugs.PluginErrors
+	if !errors.As(err, &pe) {
+		t.Fatalf("want *PluginErrors, got %T: %v", err, err)
+	}
+	if len(pe.Errors) != 1 || !errors.Is(pe.Errors[0], context.DeadlineExceeded) {
+		t.Errorf("want only DeadlineExceeded, got %v", pe.Errors)
 	}
 }
 
@@ -308,7 +340,9 @@ func TestManager_LoggerReceivesShutdownMessage(t *testing.T) {
 	go func() { errCh <- mgr.Start(ctx) }()
 	time.Sleep(10 * time.Millisecond)
 	cancel()
-	<-errCh
+	if err := <-errCh; err != nil {
+		t.Fatalf("expected nil, got %v", err)
+	}
 
 	if !log.has("info", "shutting down") {
 		t.Errorf("expected info shutdown log, got %v", log.entries)
@@ -393,7 +427,10 @@ func TestManager_RetryBackoffHonorsContextCancel(t *testing.T) {
 	cancel()
 
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err != nil {
+			t.Errorf("expected nil after cancel during backoff, got %v", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Start did not return after cancel during backoff")
 	}

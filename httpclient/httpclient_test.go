@@ -6,9 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hay-kot/appkit/httpclient"
 )
@@ -56,6 +59,38 @@ func TestClient_GetStripsTrailingSlashOnBase(t *testing.T) {
 	_ = resp.Body.Close()
 	if gotPath != "/users" {
 		t.Errorf("want /users, got %q", gotPath)
+	}
+}
+
+func TestClient_BaseURLQueryIsMergedIntoRequest(t *testing.T) {
+	tests := []struct {
+		name      string
+		path      string
+		wantPath  string
+		wantQuery string
+	}{
+		{name: "path", path: "/items", wantPath: "/api/items", wantQuery: "key=k"},
+		{name: "empty path", path: "", wantPath: "/api", wantQuery: "key=k"},
+		{name: "path query", path: "/items?page=2", wantPath: "/api/items", wantQuery: "key=k&page=2"},
+		{name: "path query wins", path: "/items?key=override", wantPath: "/api/items", wantQuery: "key=override"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotPath, gotQuery string
+			s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+				gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+			})
+			c := httpclient.New(nil, s.URL+"/api?key=k")
+
+			resp, err := c.Get(context.Background(), tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if gotPath != tt.wantPath || gotQuery != tt.wantQuery {
+				t.Errorf("want %s?%s, got %s?%s", tt.wantPath, tt.wantQuery, gotPath, gotQuery)
+			}
+		})
 	}
 }
 
@@ -474,6 +509,35 @@ func TestDecodeJSON_ParsesBodyAndClosesIt(t *testing.T) {
 	}
 }
 
+func TestDecodeJSON_DrainsBodySoConnectionIsReused(t *testing.T) {
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// The decoder returns after the first chunk; the delayed trailing
+		// newline stays unread unless DecodeJSON drains the body.
+		_, _ = w.Write([]byte(`{"a":1}`))
+		w.(http.Flusher).Flush()
+		time.Sleep(20 * time.Millisecond)
+		_, _ = w.Write([]byte("\n"))
+	})
+	c := httpclient.New(s.Client(), s.URL)
+
+	var reused []bool
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GotConn: func(i httptrace.GotConnInfo) { reused = append(reused, i.Reused) },
+	})
+	for range 2 {
+		resp, err := c.Get(ctx, "/") //nolint:bodyclose // DecodeJSON closes
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := httpclient.DecodeJSON[map[string]int](resp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(reused) != 2 || !reused[1] {
+		t.Errorf("second request did not reuse connection: %v", reused)
+	}
+}
+
 func TestJSONBody_MarshalsAndReturnsReader(t *testing.T) {
 	r := httpclient.JSONBody(map[string]any{"k": 1})
 	b, _ := io.ReadAll(r)
@@ -507,4 +571,69 @@ func TestClient_HeaderMiddlewareSetsStatic(t *testing.T) {
 	if gotUA != "appkit/1" {
 		t.Errorf("want appkit/1, got %q", gotUA)
 	}
+}
+
+func TestJSONContent_SkipsEmptyBody(t *testing.T) {
+	var gotCT string
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+	})
+	c := httpclient.New(nil, s.URL, httpclient.JSONContent())
+
+	// http.NewRequest turns an empty reader into http.NoBody, not nil.
+	resp, err := c.Post(context.Background(), "/", strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if gotCT != "" {
+		t.Errorf("Content-Type set on empty body: %q", gotCT)
+	}
+}
+
+func TestMiddleware_DoesNotMutateCallerRequest(t *testing.T) {
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	c := httpclient.New(nil, s.URL,
+		httpclient.BearerAuth(func() string { return "secret" }),
+		httpclient.Header("X-A", "1"),
+		httpclient.JSONContent(),
+	)
+	req, err := http.NewRequest(http.MethodPost, s.URL, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	for _, key := range []string{"Authorization", "X-A", "Content-Type"} {
+		if got := req.Header.Get(key); got != "" {
+			t.Errorf("caller's request mutated: %s=%q", key, got)
+		}
+	}
+}
+
+func TestMiddleware_ConcurrentDoWithSharedRequest(t *testing.T) {
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	c := httpclient.New(nil, s.URL, httpclient.Header("X-A", "1"))
+	tmpl, err := http.NewRequest(http.MethodGet, s.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// WithContext makes a shallow copy, so every goroutine shares tmpl's Header map.
+			req := tmpl.WithContext(context.Background())
+			if resp, err := c.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
 }

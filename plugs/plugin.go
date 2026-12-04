@@ -3,9 +3,13 @@ package plugs
 import "context"
 
 // Plugin is a long-running component managed by [Manager]. Start should block
-// until ctx is cancelled and then perform any cleanup. Returning nil on clean
-// shutdown is the conventional form; returning ctx.Err() is also accepted and
-// treated as a clean shutdown.
+// until ctx is done and then perform any cleanup.
+//
+// After ctx is done, returning nil, ctx.Err(), or an error that wraps
+// ctx.Err() is a clean shutdown. Any other error, including one returned
+// after ctx is done, is a failure that [Manager.Start] reports. The manager
+// never retries an error returned after ctx is done. A plugin whose shutdown
+// returns a sentinel such as http.ErrServerClosed must filter it.
 //
 // Startup order between plugins is not guaranteed. Any state that other
 // plugins rely on must be set up in the plugin's constructor, not Start.
@@ -14,7 +18,7 @@ type Plugin interface {
 	Name() string
 
 	// Start runs the plugin's main loop. It should block until ctx is
-	// cancelled. Returning an error triggers manager shutdown and aggregates
+	// done. Returning a failure triggers manager shutdown and aggregates
 	// into the manager's final error.
 	Start(ctx context.Context) error
 }

@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// ErrManagerAlreadyStarted is returned by [Manager.Start] if called more than
-// once concurrently.
+// ErrManagerAlreadyStarted is returned by [Manager.Start] while plugins from
+// an earlier Start are still running.
 var ErrManagerAlreadyStarted = errors.New("plugs: manager already started")
 
 // PluginErrors aggregates terminal errors from one or more plugins. It

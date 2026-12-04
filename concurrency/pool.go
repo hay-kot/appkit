@@ -125,6 +125,9 @@ func (p *Pool) TrySubmit(job Job) bool {
 //
 // Queued jobs are still executed; jobs should check ctx to exit early if they
 // support cancellation.
+//
+// Close must not be called from inside a job: it waits for every worker,
+// including the one running that job, so it never returns.
 func (p *Pool) Close() {
 	// Cancel before acquiring the write lock so pending Submit callers
 	// (holding RLock while blocked on a full queue) observe shutdown via

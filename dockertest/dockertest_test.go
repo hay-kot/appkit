@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,13 @@ import (
 
 	"github.com/hay-kot/appkit/dockertest"
 )
+
+const (
+	echoArg  = "-text=hello"
+	echoPort = "5678/tcp"
+)
+
+var sleepCmd = []string{"sleep", "600"}
 
 // Test images are small and cheap to pull:
 //
@@ -85,9 +93,9 @@ func TestRun_Lifecycle(t *testing.T) {
 
 	c, err := dockertest.Run(ctx, dockertest.Options{
 		Image: httpEchoImage,
-		Cmd:   []string{"-text=hello"},
-		Ports: []string{"5678/tcp"},
-		Wait:  dockertest.WaitForListeningPort("5678/tcp"),
+		Cmd:   []string{echoArg},
+		Ports: []string{echoPort},
+		Wait:  dockertest.WaitForListeningPort(echoPort),
 	})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -111,7 +119,7 @@ func TestRun_CustomName(t *testing.T) {
 	c, err := dockertest.Run(ctx, dockertest.Options{
 		Image: alpineImage,
 		Name:  name,
-		Cmd:   []string{"sleep", "600"},
+		Cmd:   sleepCmd,
 	})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -145,12 +153,12 @@ func TestEndpoint_ReturnsHostPort(t *testing.T) {
 
 	c := dockertest.Start(t, dockertest.Options{
 		Image: httpEchoImage,
-		Cmd:   []string{"-text=hello"},
-		Ports: []string{"5678/tcp"},
-		Wait:  dockertest.WaitForListeningPort("5678/tcp"),
+		Cmd:   []string{echoArg},
+		Ports: []string{echoPort},
+		Wait:  dockertest.WaitForListeningPort(echoPort),
 	})
 
-	addr, err := c.Endpoint(ctx, "5678/tcp")
+	addr, err := c.Endpoint(ctx, echoPort)
 	if err != nil {
 		t.Fatalf("Endpoint: %v", err)
 	}
@@ -158,8 +166,8 @@ func TestEndpoint_ReturnsHostPort(t *testing.T) {
 		t.Errorf("expected 127.0.0.1: prefix, got %q", addr)
 	}
 
-	// containerPort normalization: "5678" and "5678/tcp" should resolve equally.
-	p1, err := c.MappedPort(ctx, "5678/tcp")
+	// containerPort normalization: "5678" and echoPort should resolve equally.
+	p1, err := c.MappedPort(ctx, echoPort)
 	if err != nil {
 		t.Fatalf("MappedPort(5678/tcp): %v", err)
 	}
@@ -179,12 +187,12 @@ func TestWaitForHTTP(t *testing.T) {
 
 	c := dockertest.Start(t, dockertest.Options{
 		Image: httpEchoImage,
-		Cmd:   []string{"-text=hello"},
-		Ports: []string{"5678/tcp"},
-		Wait:  dockertest.WaitForHTTP("5678/tcp", "/", 200),
+		Cmd:   []string{echoArg},
+		Ports: []string{echoPort},
+		Wait:  dockertest.WaitForHTTP(echoPort, "/", 200),
 	})
 
-	addr, err := c.Endpoint(ctx, "5678/tcp")
+	addr, err := c.Endpoint(ctx, echoPort)
 	if err != nil {
 		t.Fatalf("Endpoint: %v", err)
 	}
@@ -206,8 +214,8 @@ func TestWaitForLog(t *testing.T) {
 
 	c, err := dockertest.Run(ctx, dockertest.Options{
 		Image: httpEchoImage,
-		Cmd:   []string{"-text=hello"},
-		Ports: []string{"5678/tcp"},
+		Cmd:   []string{echoArg},
+		Ports: []string{echoPort},
 		Wait:  dockertest.WaitForLog(`listening`),
 	})
 	if err != nil {
@@ -222,7 +230,7 @@ func TestWaitForExec(t *testing.T) {
 
 	_ = dockertest.Start(t, dockertest.Options{
 		Image: alpineImage,
-		Cmd:   []string{"sleep", "600"},
+		Cmd:   sleepCmd,
 		Wait:  dockertest.WaitForExec("/bin/true"),
 	})
 }
@@ -233,12 +241,12 @@ func TestWaitAll_RunsInOrder(t *testing.T) {
 
 	_ = dockertest.Start(t, dockertest.Options{
 		Image: httpEchoImage,
-		Cmd:   []string{"-text=hello"},
-		Ports: []string{"5678/tcp"},
+		Cmd:   []string{echoArg},
+		Ports: []string{echoPort},
 		Wait: dockertest.WaitAll(
 			dockertest.WaitForLog(`listening`),
-			dockertest.WaitForListeningPort("5678/tcp"),
-			dockertest.WaitForHTTP("5678/tcp", "/", 200),
+			dockertest.WaitForListeningPort(echoPort),
+			dockertest.WaitForHTTP(echoPort, "/", 200),
 		),
 	})
 }
@@ -251,7 +259,7 @@ func TestWaitReady_ReturnsOnCtxCancel(t *testing.T) {
 	// will loop until ctx expires.
 	c := dockertest.Start(t, dockertest.Options{
 		Image: alpineImage,
-		Cmd:   []string{"sleep", "600"},
+		Cmd:   sleepCmd,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -282,7 +290,7 @@ func TestRun_WaitFailurePropagatesAndCleansUp(t *testing.T) {
 	_, err := dockertest.Run(ctx, dockertest.Options{
 		Image: alpineImage,
 		Name:  name,
-		Cmd:   []string{"sleep", "600"},
+		Cmd:   sleepCmd,
 		Wait:  dockertest.WaitForListeningPort("9999/tcp"),
 	})
 	if err == nil {
@@ -304,7 +312,7 @@ func TestExec_StdoutStderrExitCode(t *testing.T) {
 
 	c := dockertest.Start(t, dockertest.Options{
 		Image: alpineImage,
-		Cmd:   []string{"sleep", "600"},
+		Cmd:   sleepCmd,
 	})
 
 	res, err := c.Exec(ctx, "sh", "-c", "echo out; echo err 1>&2; exit 3")
@@ -367,7 +375,7 @@ func TestStart_RegistersCleanup(t *testing.T) {
 	t.Run("inner", func(t *testing.T) {
 		c := dockertest.Start(t, dockertest.Options{
 			Image: alpineImage,
-			Cmd:   []string{"sleep", "600"},
+			Cmd:   sleepCmd,
 		})
 		name = c.Name
 	})
@@ -386,15 +394,82 @@ func TestTerminate_IsIdempotentForMissingContainer(t *testing.T) {
 
 	c := dockertest.Start(t, dockertest.Options{
 		Image: alpineImage,
-		Cmd:   []string{"sleep", "600"},
+		Cmd:   sleepCmd,
 	})
 	if err := c.Terminate(context.Background()); err != nil {
 		t.Fatalf("first Terminate: %v", err)
 	}
-	// Second call should fail (docker rm returns non-zero), but not panic or
-	// otherwise corrupt state.
-	if err := c.Terminate(context.Background()); err == nil {
-		t.Log("second Terminate succeeded — acceptable if docker tolerates missing names")
+	// Current docker rm -f treats a missing container as success; the second
+	// call must at least not panic or otherwise corrupt state.
+	if err := c.Terminate(context.Background()); err != nil {
+		t.Logf("second Terminate: %v", err)
+	}
+}
+
+func TestRun_NameConflictKeepsExistingContainer(t *testing.T) {
+	requireDocker(t)
+	t.Parallel()
+	ctx := testCtx(t)
+
+	name := "appkit-dockertest-conflict-" + randHex(t)
+	first := dockertest.Start(t, dockertest.Options{Image: alpineImage, Name: name, Cmd: sleepCmd})
+
+	_, err := dockertest.Run(ctx, dockertest.Options{Image: alpineImage, Name: name, Cmd: sleepCmd})
+	if err == nil {
+		t.Fatal("expected name conflict error")
+	}
+	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "id="+first.ID).Output()
+	if strings.TrimSpace(string(out)) == "" {
+		t.Fatalf("failed Run removed the pre-existing container %s (err: %v)", name, err)
+	}
+}
+
+func TestWaitForListeningPort_NotReadyWhenNothingListens(t *testing.T) {
+	requireDocker(t)
+	t.Parallel()
+
+	// Port 9999 is published, but nothing listens on it inside the container.
+	// Docker's port proxy still accepts the TCP connection on the host side.
+	c := dockertest.Start(t, dockertest.Options{
+		Image: alpineImage,
+		Cmd:   sleepCmd,
+		Ports: []string{"9999"},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := dockertest.WaitForListeningPort("9999").WaitReady(ctx, c)
+	if err == nil {
+		t.Fatal("WaitForListeningPort reported ready though nothing listens")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error chain: got %v, want DeadlineExceeded", err)
+	}
+}
+
+func TestInternalIP_MultipleNetworks(t *testing.T) {
+	requireDocker(t)
+	t.Parallel()
+	ctx := testCtx(t)
+
+	c := dockertest.Start(t, dockertest.Options{Image: alpineImage, Cmd: sleepCmd})
+
+	network := "appkit-dockertest-net-" + randHex(t)
+	if out, err := exec.Command("docker", "network", "create", network).CombinedOutput(); err != nil {
+		t.Fatalf("network create: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", network).Run() })
+	if out, err := exec.Command("docker", "network", "connect", network, c.Name).CombinedOutput(); err != nil {
+		t.Fatalf("network connect: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "disconnect", "-f", network, c.Name).Run() })
+
+	ip, err := c.InternalIP(ctx)
+	if err != nil {
+		t.Fatalf("InternalIP: %v", err)
+	}
+	if net.ParseIP(ip) == nil {
+		t.Fatalf("InternalIP = %q, not a single valid IP", ip)
 	}
 }
 
