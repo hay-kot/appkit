@@ -169,3 +169,26 @@ func TestKeyTagErrors(t *testing.T) {
 		t.Errorf("dotted name: got %v", err)
 	}
 }
+
+func TestKeyTagUsage(t *testing.T) {
+	var out strings.Builder
+	_, err := confkit.Load[yamlConfig](
+		confkit.WithTestOutput(&out, "app"),
+		confkit.WithFile(confkit.KeyTag("yaml")),
+		confkit.WithArgs([]string{"-h"}),
+	)
+	if err == nil {
+		t.Fatal("want ErrHelp")
+	}
+	got := out.String()
+	for _, want := range []string{"File keys follow the yaml struct tags", "telemetry (file: opentelemetry)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("help should contain %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"snake_case", "(file: telemetry)", "logging (file:", "hidden (file:"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("help should not contain %q:\n%s", unwanted, got)
+		}
+	}
+}

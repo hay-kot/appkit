@@ -113,7 +113,9 @@ func (u usage) configLines() []string {
 	if len(from) > 0 {
 		lines = append(lines, "File: "+joinOr(from))
 	}
-	if u.args != nil {
+	if u.file.keyTag != "" {
+		lines = append(lines, fmt.Sprintf("File keys follow the %s struct tags", u.file.keyTag))
+	} else if u.args != nil {
 		for _, f := range u.tbl.fields {
 			if f.flag != "" && strings.Contains(f.key, ".") && strings.NewReplacer(".", "-", "_", "-").Replace(f.key) == f.flag {
 				lines = append(lines, fmt.Sprintf("File keys are the flag names in snake_case, nested by section: -%s is %s", f.flag, f.key))
@@ -122,6 +124,19 @@ func (u usage) configLines() []string {
 		}
 	}
 	return lines
+}
+
+// fileSections returns the file section of a field's group. With KeyTag it
+// comes from the file layer's own table, matched by Go path.
+func (u usage) fileSections() func(f *field) string {
+	if u.file == nil || u.file.keyTag == "" || u.file.tbl == nil {
+		return func(f *field) string { return f.catKey }
+	}
+	byPath := make(map[string]string, len(u.file.tbl.fields))
+	for _, kf := range u.file.tbl.fields {
+		byPath[kf.path] = kf.catKey
+	}
+	return func(f *field) string { return byPath[f.path] }
 }
 
 func joinOr(parts []string) string {
@@ -149,6 +164,7 @@ func (u usage) groups() []usageGroup {
 	}
 	groups := []usageGroup{top}
 	index := map[string]int{}
+	fileCat := u.fileSections()
 	for _, f := range u.tbl.fields {
 		ln := u.line(f)
 		if f.catKey == "" {
@@ -158,8 +174,8 @@ func (u usage) groups() []usageGroup {
 		title := f.catKey
 		if u.args != nil {
 			title = f.catFlag
-			if f.catKey != strings.ReplaceAll(f.catFlag, "-", "_") {
-				title += " (file: " + f.catKey + ")"
+			if cat := fileCat(f); cat != "" && cat != strings.ReplaceAll(f.catFlag, "-", "_") {
+				title += " (file: " + cat + ")"
 			}
 		}
 		i, ok := index[title]
