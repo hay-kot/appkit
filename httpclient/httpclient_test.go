@@ -62,6 +62,38 @@ func TestClient_GetStripsTrailingSlashOnBase(t *testing.T) {
 	}
 }
 
+func TestClient_BaseURLQueryIsMergedIntoRequest(t *testing.T) {
+	tests := []struct {
+		name      string
+		path      string
+		wantPath  string
+		wantQuery string
+	}{
+		{name: "path", path: "/items", wantPath: "/api/items", wantQuery: "key=k"},
+		{name: "empty path", path: "", wantPath: "/api", wantQuery: "key=k"},
+		{name: "path query", path: "/items?page=2", wantPath: "/api/items", wantQuery: "key=k&page=2"},
+		{name: "path query wins", path: "/items?key=override", wantPath: "/api/items", wantQuery: "key=override"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotPath, gotQuery string
+			s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+				gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+			})
+			c := httpclient.New(nil, s.URL+"/api?key=k")
+
+			resp, err := c.Get(context.Background(), tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if gotPath != tt.wantPath || gotQuery != tt.wantQuery {
+				t.Errorf("want %s?%s, got %s?%s", tt.wantPath, tt.wantQuery, gotPath, gotQuery)
+			}
+		})
+	}
+}
+
 func TestClient_AbsoluteURLBypassesBase(t *testing.T) {
 	var hit atomic.Bool
 	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
