@@ -7,243 +7,42 @@ applications. Each package can be imported on its own; plugs uses retry.
 
 Install: go get github.com/hay-kot/appkit
 
+This file is an index. Each package has a README with the full guide
+(concepts, options, behavior rules, gotchas and the API list) and an
+example_test.go with runnable examples whose output go test checks. Read the
+README of the package you use; read example_test.go for exact call forms.
+Raw files: https://raw.githubusercontent.com/hay-kot/appkit/main/<package>/README.md
+
 ---
 
-## Package: concurrency
+## concurrency
 
 Import: github.com/hay-kot/appkit/concurrency
 
-Bounded-parallel work execution with first-error-wins semantics. All helpers
-propagate cancellation to in-flight workers via the ctx argument.
+Bounded-parallel work execution with first-error-wins semantics: ForEach, ForEachMergeResults and a worker Pool.
 
-### ForEach
+- Guide: concurrency/README.md
+- Examples: concurrency/example_test.go
 
-    func ForEach(ctx context.Context, n int, concurrency int, fn func(ctx context.Context, idx int) error) error
-
-Runs fn for each index in [0, n) using at most `concurrency` goroutines.
-Cancels all workers on first error and returns once all workers observe
-the cancellation.
-
-### ForEachMergeResults
-
-    func ForEachMergeResults[J, R any](ctx context.Context, jobs []J, concurrency int, fn func(ctx context.Context, job J) ([]R, error)) ([]R, error)
-
-Like ForEach but each fn call returns results that are merged into a single
-slice. Discards partial results on error.
-
-### Pool
-
-    type Pool struct{ ... }
-    func NewPool(workers, queueSize int, opts ...PoolOption) *Pool
-    func (p *Pool) Submit(ctx context.Context, job Job) error
-    func (p *Pool) TrySubmit(job Job) bool
-    func (p *Pool) Close()
-
-Fixed-size worker pool with bounded job queue. Submit blocks when the queue
-is full; TrySubmit returns false instead. Close cancels the job ctx, runs
-every job still in the queue, and waits for all workers to exit. Do not call
-Close from inside a job: it never returns.
-
-    type Job func(ctx context.Context)
-    type PoolOption func(*Pool)
-    func WithPanicHandler(fn func(recovered any)) PoolOption
-
-Example:
-
-    pool := concurrency.NewPool(4, 100)
-    defer pool.Close()
-
-    pool.Submit(ctx, func(ctx context.Context) {
-        // work
-    })
-
----
-
-## Package: confkit
+## confkit
 
 Import: github.com/hay-kot/appkit/confkit
 
-Fills a config struct from a chain of layers: struct defaults, code, config
-files, environment variables, and command-line flags. Env names, flag names,
-and file keys derive from the field path, and help output comes from the same
-struct. Stdlib only; YAML/TOML work by passing their Unmarshal to Format.
+Layered config loader for structs: defaults, code, files, env and flags, with names derived from the field path and generated -help.
 
-Full guide: confkit/README.md. Runnable examples for each call form:
-confkit/example_test.go.
+- Guide: confkit/README.md
+- Examples: confkit/example_test.go
 
-### Loader
-
-    func Load[T any](opts ...Option) (T, error)  // New[T](opts...).Load()
-    func New[T any](opts ...Option) *Loader[T]
-    func (l *Loader[T]) Load() (T, error)        // all value errors joined
-    func (l *Loader[T]) Usage(w io.Writer)
-    var ErrHelp                                  // returned after -h/-help printed usage
-
-### Layers
-
-Layers run in the order they are passed. A later layer wins for every value
-it sets. There is no built-in order.
-
-    func WithDefaults() Option                     // `default:"..."` tags
-    func WithFunc[T any](fn func(*T)) Option       // programmatic values
-    func WithFile(opts ...FileOption) Option
-    func WithEnv(prefix string, environ []string) Option
-    func WithArgs(args []string, opts ...ArgsOption) Option
-    func WithMap(name string, m map[string]any) Option   // file-shaped tree; unknown keys error
-    func WithFieldFunc(name string, fn func(f Field) (string, bool)) Option  // called per field; name is a label
-    func WithDescription(text string) Option       // help NAME text, not a layer
-
-    func Rest(dst *[]string) ArgsOption            // keep positional args; else they error
-
-### File Options
-
-    var JSON = Format(json.Unmarshal, ".json")   // default format
-    func Format(unmarshal func([]byte, any) error, exts ...string) FileOption
-    func PathFlag(name string) FileOption        // -name and $PREFIX_NAME_FILE
-    func Resolve(fn func() ([]string, error)) FileOption  // candidates; missing skipped
-    func Merge() FileOption                      // load all candidates, later wins
-    func FileRequired() FileOption               // error when no file found
-    func Strict() FileOption                     // unknown keys error (default: ignored)
-    func KeyTag(name string) FileOption          // file keys follow a struct tag, e.g. "yaml"
-
-KeyTag("yaml") reads file keys from existing yaml tags. Format functions
-decode into a map, so without it yaml/toml tags are ignored.
-- yaml:"mode"        file-key segment "mode"
-- yaml:"-"           no file key for the field or anything below it
-- yaml:",inline"     struct field adds no segment (error on other fields)
-- yaml:",omitempty"  empty name keeps the derived segment
-- conf:"name" wins over the key tag. Env, flag, Field.Key and WithMap keys
-  still derive from the field path. Applies to structs in lists and maps too.
-
-### Names
-
-Field path Postgres.SSLMode with prefix APP gives:
-- env:  APP_POSTGRES_SSL_MODE
-- flag: -postgres-ssl-mode
-- file: postgres.ssl_mode (nested key ssl_mode under postgres)
-
-Words split on case changes and keep acronyms whole. Embedded structs add no
-segment.
-
-### Tags
-
-    conf:"name"      override the segment name for env, flag, and file; conf:"-" skips
-    conf:",secret"   redact in help and errors (implied for secret.Secret)
-    default:"..."    value for WithDefaults, parsed like env
-    help:"..."       help text
-    env:"NAME"       full env name without prefix; on a section, that segment only
-    env:"A,B,$C"     several names, first set wins; $ means no prefix
-    env:"-"          no env binding
-    flag:"name"      same rules as env; flag:"-" for none
-    short:"p"        one-letter flag alias
-    sep:";"          slice/map separator (default ",")
-
-### Value Rules
-
-- Strings parse via encoding.TextUnmarshaler, then time.ParseDuration, then strconv.
-- Slices split on sep; maps take key:value pairs; a repeated flag appends.
-- An empty env var counts as unset.
-- Slices and maps replace what earlier layers set.
-- Slices/maps of structs come only from files and WithMap.
-- confkit does not validate values; check the returned struct.
-
-Example:
-
-    type Config struct {
-        Postgres struct {
-            Host     string        `default:"localhost" help:"database host"`
-            Port     int           `default:"5432"`
-            Password secret.Secret `help:"database password"`
-        }
-        Timeout time.Duration `default:"5s"`
-        Origins []string
-    }
-
-    cfg, err := confkit.Load[Config](
-        confkit.WithDefaults(),
-        confkit.WithFile(confkit.Format(yaml.Unmarshal, ".yaml", ".yml"), confkit.PathFlag("config")),
-        confkit.WithEnv("APP", os.Environ()),
-        confkit.WithArgs(os.Args[1:]),
-    )
-    if errors.Is(err, confkit.ErrHelp) {
-        os.Exit(0)
-    }
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    // APP_POSTGRES_HOST=db -postgres-port 6432 -config app.yaml
-
----
-
-## Package: dockertest
+## dockertest
 
 Import: github.com/hay-kot/appkit/dockertest
 
-Zero-dependency Docker container harness for Go tests. Shells out to the
-docker CLI via os/exec rather than binding the Docker API.
+Zero-dependency Docker container harness for Go tests. Shells out to the docker CLI.
 
-### Starting a Container
+- Guide: dockertest/README.md
+- Examples: dockertest/example_test.go
 
-    func Run(ctx context.Context, opts Options) (*Container, error)
-    func Start(tb testing.TB, opts Options) *Container
-
-Run starts a container and waits for readiness. Start wraps Run and
-registers tb.Cleanup for automatic teardown.
-
-    type Options struct {
-        Image    string            // required, e.g. "postgres:17"
-        Name     string            // auto-generated if empty
-        Env      map[string]string // environment variables
-        Cmd      []string          // command override
-        Ports    []string          // container ports to publish
-        Labels   map[string]string
-        Wait     Wait              // readiness check
-        Platform string            // e.g. "linux/amd64"
-        BindHost string            // host interface for published ports; default "127.0.0.1"
-    }
-
-### Container
-
-    type Container struct {
-        ID   string
-        Name string
-    }
-    func (c *Container) Host() string
-    func (c *Container) InternalIP(ctx context.Context) (string, error)
-    func (c *Container) MappedPort(ctx context.Context, containerPort string) (string, error)
-    func (c *Container) Endpoint(ctx context.Context, containerPort string) (string, error)
-    func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error)
-    func (c *Container) Logs(ctx context.Context) (io.ReadCloser, error)
-    func (c *Container) Terminate(ctx context.Context) error
-
-### Readiness Checks
-
-    type Wait interface {
-        WaitReady(ctx context.Context, c *Container) error
-    }
-
-    func WaitForListeningPort(containerPort string) *ListeningPortWait
-    func WaitForLog(pattern string) *LogWait
-    func WaitForHTTP(containerPort, path string, want int) *HTTPWait
-    func WaitForExec(cmd ...string) *ExecWait
-    func WaitAll(waits ...Wait) *AllWait
-
-Example:
-
-    c := dockertest.Start(t, dockertest.Options{
-        Image: "postgres:17",
-        Env:   map[string]string{"POSTGRES_PASSWORD": "test"},
-        Ports: []string{"5432"},
-        Wait:  dockertest.WaitForListeningPort("5432"),
-    })
-
-    port, _ := c.MappedPort(ctx, "5432")
-    dsn := fmt.Sprintf("postgres://postgres:test@127.0.0.1:%s/postgres?sslmode=disable", port)
-
----
-
-## Package: httpclient
+## httpclient
 
 Import: github.com/hay-kot/appkit/httpclient
 
@@ -301,256 +100,49 @@ Example:
         // se.Body holds the API's error payload
     }
 
----
+This section is the guide until PR #6 adds httpclient/README.md.
 
-## Package: mapx
+## mapx
 
 Import: github.com/hay-kot/appkit/mapx
 
-Generic mapping helpers for type conversion with slice and error-propagating
-variants.
+Generic mapping helpers for type conversion, with slice and error-propagating variants.
 
-### MapFunc
+- Guide: mapx/README.md
+- Examples: mapx/example_test.go
 
-    type MapFunc[T, U any] func(T) U
-    func (fn MapFunc[T, U]) Slice(v []T) []U
-    func (fn MapFunc[T, U]) Err(v T, err error) (U, error)
-    func (fn MapFunc[T, U]) SliceErr(v []T, err error) ([]U, error)
-
-Example:
-
-    toDTO := mapx.MapFunc[domain.User, api.UserResponse](func(u domain.User) api.UserResponse {
-        return api.UserResponse{ID: u.ID, Name: u.Name}
-    })
-
-    users, err := repo.ListUsers(ctx)
-    dtos, err := toDTO.SliceErr(users, err)
-
----
-
-## Package: plugs
+## plugs
 
 Import: github.com/hay-kot/appkit/plugs
 
-Service lifecycle manager for concurrent long-running services. Starts
-plugins concurrently, captures panics, optionally retries transient failures,
-and coordinates graceful shutdown on signals or explicit Shutdown calls.
+Service lifecycle manager: starts long-running services, restarts or stops them, and shuts down gracefully.
 
-### Plugin Interface
+- Guide: plugs/README.md
+- Examples: plugs/example_test.go
 
-    type Plugin interface {
-        Name() string
-        Start(ctx context.Context) error
-    }
-    func PluginFunc(name string, start func(ctx context.Context) error) Plugin
-
-Shutdown errors: after ctx is done, returning nil or an error that matches
-ctx.Err() (Canceled or DeadlineExceeded, wrapped or not) is a clean exit. Any
-other error is reported by Start, even after ctx is done, and errors after ctx
-is done are never retried. Filter sentinels such as http.ErrServerClosed.
-
-### Manager
-
-    func New(opts ...Option) *Manager
-    func (m *Manager) Add(p ...Plugin)
-    func (m *Manager) AddFunc(name string, start func(ctx context.Context) error)
-    func (m *Manager) Start(ctx context.Context) error
-    func (m *Manager) Shutdown()
-
-A Manager can be reused for sequential Start calls. Start returns
-ErrManagerAlreadyStarted while plugins from an earlier run still run, which
-includes the time after a shutdown timeout until those plugins exit.
-
-### Options
-
-    func WithSignals(sigs ...os.Signal) Option    // default: SIGINT, SIGTERM
-    func WithTimeout(d time.Duration) Option       // default: 5s; d <= 0 waits with no limit
-    func WithLogger(l Logger) Option
-    func WithMaxAttempts(n int) Option             // default: 1 (no retries); retry.Permanent(err) stops early
-    func WithBackoff(fn BackoffFunc) Option
-
-    type BackoffFunc = retry.Backoff               // retry.Exponential, Constant, Jitter all work
-    func DefaultBackoff(attempt int) time.Duration // exponential: 100ms..5s
-
-### Error Types
-
-    var ErrManagerAlreadyStarted
-    type PluginErrors struct{ Errors []error }
-    type PanicError struct { Name string; Value any }
-
-Example:
-
-    mgr := plugs.New(
-        plugs.WithLogger(slogAdapter),
-        plugs.WithMaxAttempts(3),
-    )
-
-    mgr.AddFunc("http", func(ctx context.Context) error {
-        srv := &http.Server{Addr: ":8080", Handler: mux}
-        go func() { <-ctx.Done(); srv.Shutdown(context.Background()) }()
-        if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-            return err
-        }
-        return nil
-    })
-
-    mgr.AddFunc("worker", func(ctx context.Context) error {
-        for { select { case <-ctx.Done(): return nil } }
-    })
-
-    if err := mgr.Start(ctx); err != nil {
-        log.Fatal(err)
-    }
-
----
-
-## Package: retry
+## retry
 
 Import: github.com/hay-kot/appkit/retry
 
-Calls a function until it succeeds, waiting between attempts. The wait ends
-early when ctx is done.
+Context-aware retry with exponential, constant or jittered backoff.
 
-### Do
+- Guide: retry/README.md
+- Examples: retry/example_test.go
 
-    func Do(ctx context.Context, fn func(ctx context.Context) error, opts ...Option) error
-    func WithAttempts(n int) Option        // total calls incl. the first; default 3; n <= 0 = no limit
-    func WithBackoff(b Backoff) Option     // default Exponential(100ms, 5s)
-    func WithOnRetry(fn func(attempt int, err error, wait time.Duration)) Option // attempt is 1-based
-    func Permanent(err error) error        // fn returns it (wrapped or not) to stop retrying
-
-Do calls fn at least once. It returns nil on success. Otherwise:
-- fn returned a Permanent error: that error, as fn returned it
-- fn failed after ctx was done: fn's error, unchanged, no retry
-- attempts ran out: the last error, unchanged
-- ctx done during a wait: an error wrapping both ctx.Err() and the last error
-
-### Backoff
-
-    type Backoff func(attempt int) time.Duration // attempt 0 = wait after the first failure
-    func Exponential(base, maxWait time.Duration) Backoff // base, 2*base, ... capped; maxWait <= 0 = no cap
-    func Constant(d time.Duration) Backoff
-    func Jitter(b Backoff) Backoff         // random wait in [d/2, d]
-
-Example:
-
-    err := retry.Do(ctx, func(ctx context.Context) error {
-        return db.PingContext(ctx)
-    },
-        retry.WithAttempts(5),
-        retry.WithBackoff(retry.Jitter(retry.Exponential(200*time.Millisecond, 5*time.Second))),
-        retry.WithOnRetry(func(attempt int, err error, wait time.Duration) {
-            log.Warn("db not ready", "attempt", attempt, "wait", wait, "err", err)
-        }),
-    )
-
----
-
-## Package: secret
+## secret
 
 Import: github.com/hay-kot/appkit/secret
 
-Type that resolves secrets from environment variables, files, or
-caller-registered sources during unmarshaling. Safe for use in config
-structs — String() and MarshalText/JSON always return "[redacted]", and fmt
-prints no secret even from an unexported struct field.
+Secret type that resolves from env, files or custom sources and redacts itself in fmt and logs.
 
-### Secret
+- Guide: secret/README.md
+- Examples: secret/example_test.go
 
-    type Secret struct{ ... }                   // not comparable with ==; compare Value()
-    func New(value string) Secret               // holds value as-is, no prefix resolution
-    func (s Secret) Value() string              // resolved value; a zero Secret returns ""
-    func (s Secret) String() string             // always "[redacted]"
-    func (s Secret) GoString() string           // always "[redacted]", so %#v is safe
-    func (s Secret) Format(f fmt.State, verb rune) // every verb, including %d and %x, prints "[redacted]"
-    func (s Secret) MarshalText() ([]byte, error)
-    func (s *Secret) UnmarshalText([]byte) error
-    func (s Secret) MarshalJSON() ([]byte, error)
-    func (s *Secret) UnmarshalJSON([]byte) error
-
-### Resolvers
-
-    type Resolver func(value string) (string, error)
-    func Register(prefix string, fn Resolver)   // call from init(); panics on "", ':' in prefix, nil fn, or duplicate
-
-Built-in prefixes:
-- "env:VAR_NAME"   — reads VAR_NAME; unmarshal fails if it is unset
-- "file:/path"     — reads file contents, strips trailing newlines
-- plain strings    — passed through as-is
-
-Example (YAML/JSON config):
-
-    type Config struct {
-        DatabaseURL secret.Secret `json:"database_url"`
-        APIKey      secret.Secret `json:"api_key"`
-    }
-
-    // config.json:
-    // { "database_url": "env:DATABASE_URL", "api_key": "file:/run/secrets/api_key" }
-
-    cfg.DatabaseURL.Value() // returns the resolved environment variable
-    fmt.Println(cfg.APIKey) // prints "[redacted]"
-
----
-
-## Package: stackerr
+## stackerr
 
 Import: github.com/hay-kot/appkit/stackerr
 
-Error wrapping that records the caller's file, line, and function. Traceable
-errors implement Error and Unwrap, so errors.Is and errors.As work as usual.
-Error() returns only the message; use TraceString or MarshalStack to see
-locations.
+Error wrapping that records the caller's file, line and function, with trace output for logs.
 
-### Creating and wrapping
-
-    func New(msg string, args ...any) error                // like fmt.Errorf, with caller location
-    func Wrap(err error) error                             // nil if err is nil; message is err.Error()
-    func Wrapf(err error, msg string, args ...any) error   // nil if err is nil
-    func IsTraceable(err error) bool
-
-    // Deprecated aliases kept for compatibility with httpkit/errtrace:
-    func Trace(msg string, args ...any) error              // use New
-    func TraceWrap(err error, msg string, args ...any) error // use Wrapf
-
-### Annotate (plain errors with a location prefix)
-
-    func Annotate(s string) error                          // like errors.New
-    func Annotatef(s string, args ...any) error            // like fmt.Errorf; nil only if s == ""
-
-Returns a standard error whose message starts with "file:line Func: ".
-
-### Inspecting
-
-    func TraceString(err error) string                     // multi-line, ANSI-colored trace of the chain
-    func MarshalStack(err error) any                       // []frame{error, source, line, func}; for zerolog's ErrorStackMarshaler
-    func TraceData(err error) (*StackTraceData, error)     // first traceable error in the chain
-
-    type StackTraceData struct { Message, File, Function string; Line int; Cause error }
-    func (s *StackTraceData) Loc() string                  // "file:line function"
-
-TraceString and MarshalStack walk the whole error tree depth-first, including
-every error inside errors.Join and fmt.Errorf with more than one %w.
-
-### slog
-
-Traceable errors implement slog.LogValuer. slog.Any("error", err) logs a group
-{msg, stack}, where stack is the MarshalStack frames. Any slog handler resolves
-it, zerolog.NewSlogHandler included. It applies only when the logged error is
-itself traceable; fmt.Errorf("...: %w", traced) logs as plain text.
-
-### Path cleaning
-
-    var OverrideCleaner func(path string) string           // default: full path
-    func RelativeCleaner() func(path string) string        // strips the current working directory
-
-Example:
-
-    stackerr.OverrideCleaner = stackerr.RelativeCleaner()
-
-    if err := repo.Save(ctx, u); err != nil {
-        return stackerr.Wrapf(err, "save user %s", u.ID)
-    }
-
-    // zerolog integration
-    zerolog.ErrorStackMarshaler = stackerr.MarshalStack
+- Guide: stackerr/README.md
+- Examples: stackerr/example_test.go
