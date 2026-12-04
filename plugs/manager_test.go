@@ -115,7 +115,9 @@ func TestManager_SecondStartReturnsErrAlreadyStarted(t *testing.T) {
 	}
 
 	cancel()
-	<-errCh
+	if err := <-errCh; err != nil {
+		t.Errorf("first Start: expected nil after cancel, got %v", err)
+	}
 }
 
 // When a plugin's ctx is cancelled and it returns ctx.Err(), the manager
@@ -308,7 +310,9 @@ func TestManager_LoggerReceivesShutdownMessage(t *testing.T) {
 	go func() { errCh <- mgr.Start(ctx) }()
 	time.Sleep(10 * time.Millisecond)
 	cancel()
-	<-errCh
+	if err := <-errCh; err != nil {
+		t.Fatalf("expected nil, got %v", err)
+	}
 
 	if !log.has("info", "shutting down") {
 		t.Errorf("expected info shutdown log, got %v", log.entries)
@@ -393,7 +397,10 @@ func TestManager_RetryBackoffHonorsContextCancel(t *testing.T) {
 	cancel()
 
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err != nil {
+			t.Errorf("expected nil after cancel during backoff, got %v", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Start did not return after cancel during backoff")
 	}
