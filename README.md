@@ -36,6 +36,8 @@ To feed it directly into an agent's context from GitHub:
 curl -sL https://raw.githubusercontent.com/hay-kot/appkit/main/llmtxt.txt
 ```
 
+Some packages also have their own README with a full guide, next to compile-checked examples in `example_test.go`: [`confkit`](./confkit/README.md).
+
 Or reference it in a CLAUDE.md / system prompt:
 
 ```markdown

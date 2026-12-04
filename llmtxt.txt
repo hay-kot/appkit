@@ -68,6 +68,9 @@ files, environment variables, and command-line flags. Env names, flag names,
 and file keys derive from the field path, and help output comes from the same
 struct. Stdlib only; YAML/TOML work by passing their Unmarshal to Format.
 
+Full guide: confkit/README.md. Runnable examples for each call form:
+confkit/example_test.go.
+
 ### Loader
 
     func Load[T any](opts ...Option) (T, error)  // New[T](opts...).Load()
