@@ -24,8 +24,9 @@ func cleanGoPath(path string) string {
 // to a relative path. The returned function will remove the current working
 // directory from the file path.
 //
-// If the current working directory cannot be determined, the returned function
-// will fall back to the default path cleaner.
+// Paths outside the current working directory are returned unchanged. If the
+// current working directory cannot be determined, the returned function returns
+// every path unchanged.
 //
 // Example:
 //
@@ -33,14 +34,14 @@ func cleanGoPath(path string) string {
 func RelativeCleaner() func(path string) string {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return cleanGoPath
+		return func(path string) string { return path }
 	}
 
 	return func(path string) string {
 		if strings.HasPrefix(path, cwd) {
 			return path[len(cwd)+1:]
 		}
-		return cleanGoPath(path)
+		return path
 	}
 }
 
