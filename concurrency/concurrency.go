@@ -18,8 +18,8 @@ import (
 //   - On the first error returned by fn, the context passed to every worker is
 //     cancelled (via context.WithCancelCause) and ForEach returns that error
 //     once all workers observe cancellation.
-//   - If the parent ctx is cancelled before completion, ForEach returns the
-//     cause of that cancellation.
+//   - If the parent ctx is cancelled before every job has completed, ForEach
+//     returns the cause of that cancellation.
 //   - Otherwise, returns nil when every job has completed without error.
 func ForEach(parentCtx context.Context, n int, concurrency int, fn func(ctx context.Context, idx int) error) error {
 	if n <= 0 {
@@ -33,9 +33,10 @@ func ForEach(parentCtx context.Context, n int, concurrency int, fn func(ctx cont
 	defer cancel(nil)
 
 	var (
-		idx      atomic.Int64
-		firstErr atomic.Pointer[error]
-		wg       sync.WaitGroup
+		idx       atomic.Int64
+		completed atomic.Int64
+		firstErr  atomic.Pointer[error]
+		wg        sync.WaitGroup
 	)
 	idx.Store(-1)
 
@@ -60,6 +61,7 @@ func ForEach(parentCtx context.Context, n int, concurrency int, fn func(ctx cont
 					}
 					return
 				}
+				completed.Add(1)
 			}
 		}()
 	}
@@ -71,7 +73,7 @@ func ForEach(parentCtx context.Context, n int, concurrency int, fn func(ctx cont
 	// Parent cancellation surfaces with its cause preserved; the child ctx
 	// created above does not propagate cause back upward via context.Cause,
 	// so we read from the parent directly.
-	if parentCtx.Err() != nil {
+	if completed.Load() < int64(n) && parentCtx.Err() != nil {
 		return context.Cause(parentCtx)
 	}
 	return nil
