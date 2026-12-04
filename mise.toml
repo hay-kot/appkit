@@ -1,0 +1,35 @@
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+goreleaser = "2.20.3"
+lefthook = "2.2.2"
+
+[tasks.test]
+description = "Run tests"
+run = "go test ./..."
+
+[tasks.coverage]
+description = "Run tests with -race and write coverage.out"
+run = "go test -race -coverprofile=coverage.out ./..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run ./..."
+
+[tasks.fmt]
+description = "Format code with gofumpt via golangci-lint"
+run = "golangci-lint fmt ./..."
+
+[tasks.tidy]
+description = "Run go mod tidy"
+run = "go mod tidy"
+
+[tasks.check]
+description = "Full gate: tidy, vet, lint, format check, race tests"
+run = [
+  "go mod tidy",
+  "go vet ./...",
+  "golangci-lint run ./...",
+  "golangci-lint fmt --diff ./...",
+  "go test -race -count=1 ./...",
+]

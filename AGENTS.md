@@ -15,7 +15,7 @@ This repo uses [mise](https://mise.jdx.dev/) to pin developer tools (`go`, `gola
 | `mise run lint`        | `golangci-lint run ./...`                         |
 | `mise run fmt`         | `golangci-lint fmt` (applies gofumpt)             |
 | `mise run tidy`        | `go mod tidy`                                     |
-| `mise run check`       | `tidy` + `lint` + `test` (run this before a PR)   |
+| `mise run check`       | `tidy` + `vet` + `lint` + format check + race tests (run this before a PR) |
 
 ## Conventions
 
