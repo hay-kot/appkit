@@ -92,20 +92,20 @@ func (st *stacktrace) String() string {
 // It is not meant to be used directly, but rather to be used by other packages.
 type StackTraceData struct {
 	Message  string // The message of the error
-	File     string // The file of the caller of the Traceable function
-	Function string // The function of the caller of the Traceable function
-	Line     int    // The line number of the caller of the Traceable function
-	Cause    error  // The underlying error wrapped by the Traceable function
+	File     string // The file of the caller of New, Wrap, or Wrapf
+	Function string // The function of the caller of New, Wrap, or Wrapf
+	Line     int    // The line number of the caller of New, Wrap, or Wrapf
+	Cause    error  // The error wrapped by Wrap or Wrapf; nil for New
 }
 
-// Loc returns a formatted string that contains the file, function and line number of the caller of the Traceable function.
+// Loc returns a formatted string that contains the file, function and line number of the caller of New, Wrap, or Wrapf.
 //
 // Example: "main.go:42 main.main"
 func (s *StackTraceData) Loc() string {
 	return fmt.Sprintf("%s:%d %s", s.File, s.Line, s.Function)
 }
 
-// TraceData returns the file, function and line number of the caller of the Traceable function.
+// TraceData returns the file, function and line number of the caller of New, Wrap, or Wrapf.
 func TraceData(err error) (*StackTraceData, error) {
 	if !IsTraceable(err) {
 		return nil, errors.New("error is not traceable")
