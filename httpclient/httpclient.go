@@ -1,7 +1,11 @@
 // Package httpclient wraps [net/http.Client] with a small, context-first API
-// and composable middleware. It is intentionally thin: the goal is to reduce
-// per-call boilerplate (base URL joining, auth headers, JSON body handling)
-// without hiding net/http semantics.
+// for calling HTTP APIs. A [Client] joins paths to a base URL and runs a
+// middleware chain (auth, headers, [Retry], [Log], [Timeout]).
+// [Client.GetJSON] and [Client.SendJSON] send a request, turn a non-2xx
+// response into a *[StatusError], and decode the JSON body, with a body size
+// limit. [SafeTransport] blocks dials to private and special-purpose
+// addresses for URLs that come from users. It keeps net/http semantics:
+// requests and responses are the stdlib types.
 package httpclient
 
 import (

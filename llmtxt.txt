@@ -2,8 +2,9 @@
 
 > github.com/hay-kot/appkit
 
-Zero-dependency Go utility library providing reusable packages for building
-applications. Each package can be imported on its own; plugs uses retry.
+Zero-dependency Go utility library (Go 1.27+) providing reusable packages
+for building applications. Each package can be imported on its own; plugs
+and httpclient use retry.
 
 Install: go get github.com/hay-kot/appkit
 
@@ -130,19 +131,67 @@ Example:
 
 Import: github.com/hay-kot/appkit/httpclient
 
-Context-first HTTP client with composable middleware. Wraps net/http.Client
-to reduce per-call boilerplate (base URL joining, auth headers, JSON body
-handling) without hiding net/http semantics.
+Requires Go 1.27 (GetJSON and SendJSON are generic methods).
+
+Context-first client for HTTP APIs. A Client joins paths to a base URL and
+runs a middleware chain. GetJSON and SendJSON send a request, turn a non-2xx
+response into a *StatusError, and decode the JSON body with a size limit.
+Requests and responses stay net/http types.
 
 ### Client
 
-    func New(httpClient *http.Client, baseURL string, mws ...Middleware) *Client
+    func New(baseURL string, opts ...Option) *Client
+    func WithHTTPClient(hc *http.Client) Option          // default: owned client, 30s timeout
+    func WithMiddleware(mws ...Middleware) Option
+    func WithErrorFunc(fn func(se *StatusError) error) Option
+    func WithMaxBodySize(n int64) Option                 // default 10 MiB; <= 0 disables
+    const DefaultTimeout = 30 * time.Second
+    const DefaultMaxBodySize = 10 << 20
+
+    func (c *Client) GetJSON[Out any](ctx context.Context, path string, mws ...Middleware) (Out, error)
+    func (c *Client) SendJSON[Out any](ctx context.Context, method, path string, in any, mws ...Middleware) (Out, error)
+    type NoContent struct{}                              // Out for "ignore the body"
+
+    func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error)
     func (c *Client) Do(req *http.Request, mws ...Middleware) (*http.Response, error)
     func (c *Client) Get(ctx context.Context, path string, mws ...Middleware) (*http.Response, error)
     func (c *Client) Post(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
     func (c *Client) Put(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
     func (c *Client) Patch(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
     func (c *Client) Delete(ctx context.Context, path string, mws ...Middleware) (*http.Response, error)
+
+    func Pathf(format string, args ...any) string        // url.PathEscape on string args
+
+SendJSON body by type of in: nil sends no body; url.Values sends a form;
+io.Reader is sent as is; anything else is JSON with Content-Type
+application/json. A non-2xx response gives *StatusError, passed through the
+WithErrorFunc function (nil result keeps the StatusError). A body over the
+limit gives *BodyTooLargeError. 204 or Out = NoContent skips decoding.
+Transport errors keep *url.Error with the URL redacted. Absolute URLs
+(http://, https://) bypass the base URL.
+
+### Errors
+
+    type StatusError struct {
+        Method     string
+        URL        string      // redacted
+        StatusCode int
+        Status     string
+        Header     http.Header
+        Body       []byte      // first 64 KiB
+    }
+    func (e *StatusError) Error() string       // "httpclient: GET https://h/x: 404 Not Found: <Message()>"
+    func (e *StatusError) Message() string     // message, error, error.message, detail, error_description; or first text line
+    func (e *StatusError) DecodeBody(v any) error
+
+    func IsStatus(err error, codes ...int) bool // errors.As + code match; no codes = any StatusError
+    func CheckStatus(resp *http.Response) error // nil for 2xx (body left open); else closes body, *StatusError
+    func DecodeJSON[T any](resp *http.Response) (T, error) // non-2xx: *StatusError; 10 MiB cap
+    type BodyTooLargeError struct{ Limit int64 }
+    func RedactURL(u *url.URL) string          // masks password and token-like query values
+    func JSONBody(v any) *bytes.Reader         // panics on marshal error
+
+An ErrorFunc should wrap se with %w so IsStatus still matches.
 
 ### Middleware
 
@@ -153,37 +202,100 @@ handling) without hiding net/http semantics.
     type DoerFunc func(*http.Request) (*http.Response, error)
 
     func BearerAuth(token func() string) Middleware
-    func JSONContent() Middleware
+    func BasicAuth(username, password string) Middleware
     func Header(key, value string) Middleware
+    func HeaderFunc(key string, value func(ctx context.Context) string) Middleware // "" skips
+    func UserAgent(ua string) Middleware
+    func JSONContent() Middleware
+    func Timeout(d time.Duration) Middleware   // deadline holds until the body is closed
+    func Log(fn func(Event)) Middleware
+    type Event struct { Method, URL string; Status int; Err error; Duration time.Duration }
+    func AsTransport(next http.RoundTripper, mws ...Middleware) http.RoundTripper // nil next = DefaultTransport
 
-Middlewares run outer-first: per-call middleware, then client middleware.
-BearerAuth, JSONContent, and Header set a header only when the request does
-not have it yet, so the value closest to the caller wins: the request's own
-header, then per-call middleware, then client middleware.
+Middlewares run outer-first: per-call middleware, then client middleware in
+the order given. Header middlewares set a header only when the request does
+not have it yet, so the value closest to the caller wins. AsTransport runs
+middlewares once per redirect hop, under wrappers such as otelhttp.
 
-### Helpers
+### Retry
 
-    func DecodeJSON[T any](r *http.Response) (T, error)  // non-2xx: zero T and *StatusError
-    type StatusError struct { StatusCode int; Status string; Body []byte } // Body: first 4 KiB
-    func JSONBody(v any) *bytes.Reader
+    func Retry(opts ...RetryOption) Middleware
+    func RetryAttempts(n int) RetryOption                // default 3 total
+    func RetryBackoff(b retry.Backoff) RetryOption       // default retry.Jitter(retry.Exponential(250ms, 10s))
+    func RetryIf(fn func(resp *http.Response, err error) bool) RetryOption
+    func RetryNonIdempotent() RetryOption
+    func RetryMaxWait(d time.Duration) RetryOption       // default 10s
+    func RetryAfter(resp *http.Response) (time.Duration, bool)
+
+Default: retries transport errors (not context cancel/deadline) and 429,
+500, 502, 503, 504; only GET, HEAD, OPTIONS, TRACE, PUT, DELETE or requests
+with an Idempotency-Key header; bodies replay through GetBody (no GetBody,
+no retry). Retry-After on 429/503 replaces the backoff; a Retry-After over
+RetryMaxWait stops and returns that response. The last response is
+returned as is.
+
+### SafeTransport
+
+    func SafeTransport(opts ...SafeOption) *http.Transport
+    func AllowPorts(ports ...uint16) SafeOption          // default 80, 443
+    func AllowPrefixes(prefixes ...netip.Prefix) SafeOption
+    type AddressError struct{ Addr netip.AddrPort }      // errors.Is(err, ErrDisallowedAddress)
+    var ErrDisallowedAddress error
+
+For URLs that come from users (SSRF). Clone of http.DefaultTransport with
+Proxy nil; net.Dialer.Control checks each dialed IP and port after DNS, so
+redirects and DNS rebinding are covered. Blocks private, loopback,
+link-local, multicast, NAT64, 6to4, documentation and other special-purpose
+ranges.
 
 Example:
 
-    client := httpclient.New(http.DefaultClient, "https://api.example.com",
-        httpclient.BearerAuth(func() string { return os.Getenv("API_TOKEN") }),
-        httpclient.JSONContent(),
+    c := httpclient.New("https://api.example.com",
+        httpclient.WithMiddleware(
+            httpclient.UserAgent("tally/1"),
+            httpclient.BearerAuth(func() string { return os.Getenv("API_TOKEN") }),
+            httpclient.HeaderFunc("X-Request-ID", reqid.FromContext),
+            httpclient.Retry(),
+        ),
+        httpclient.WithErrorFunc(func(se *httpclient.StatusError) error {
+            return &APIError{Code: se.StatusCode, Msg: se.Message(), cause: se}
+        }),
     )
 
-    resp, err := client.Post(ctx, "/items", httpclient.JSONBody(item))
-    if err != nil {
-        return err
-    }
-    result, err := httpclient.DecodeJSON[Item](resp)
-    var se *httpclient.StatusError
-    if errors.As(err, &se) && se.StatusCode == http.StatusConflict {
-        // se.Body holds the API's error payload
+    acc, err := c.GetJSON[Account](ctx, httpclient.Pathf("/api/v1/accounts/%s", id))
+    out, err := c.SendJSON[Account](ctx, http.MethodPut, httpclient.Pathf("/api/v1/accounts/%s", id), in)
+    _, err = c.SendJSON[httpclient.NoContent](ctx, http.MethodDelete, "/api/v1/accounts/"+id, nil)
+    if httpclient.IsStatus(err, http.StatusNotFound) {
+        // ...
     }
 
+    fetch := &http.Client{Transport: httpclient.SafeTransport(), Timeout: 15 * time.Second}
+
+---
+
+## Package: httpclient/httpclienttest
+
+Import: github.com/hay-kot/appkit/httpclient/httpclienttest
+
+Test helpers for httpclient.
+
+    func New(t testing.TB, h http.Handler, opts ...httpclient.Option) *httpclient.Client
+    func Respond(status int, body string) http.HandlerFunc
+    func JSON(status int, v any) http.HandlerFunc
+    type Recorder struct{ ... }                          // zero value ready, concurrent-safe
+    func (r *Recorder) Middleware() httpclient.Middleware
+    func (r *Recorder) Requests() []*http.Request        // copies with fresh bodies
+
+New starts an httptest.Server for h, closes it on Cleanup, and returns a
+Client for it.
+
+Example:
+
+    var rec httpclienttest.Recorder
+    c := httpclienttest.New(t, httpclienttest.JSON(200, Account{ID: "a"}),
+        httpclient.WithMiddleware(rec.Middleware()))
+    acc, err := c.GetJSON[Account](ctx, "/accounts/a")
+    req := rec.Requests()[0]
 ---
 
 ## Package: mapx

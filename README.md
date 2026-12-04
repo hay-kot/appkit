@@ -18,7 +18,8 @@ go get github.com/hay-kot/appkit
 | ------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
 | [`concurrency`](https://pkg.go.dev/github.com/hay-kot/appkit/concurrency) | `github.com/hay-kot/appkit/concurrency` | Bounded-parallel work execution with first-error-wins semantics     |
 | [`dockertest`](https://pkg.go.dev/github.com/hay-kot/appkit/dockertest)   | `github.com/hay-kot/appkit/dockertest`  | Zero-dependency Docker container harness for Go tests               |
-| [`httpclient`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient)   | `github.com/hay-kot/appkit/httpclient`  | Context-first HTTP client with composable middleware                |
+| [`httpclient`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient)   | `github.com/hay-kot/appkit/httpclient`  | HTTP API client: typed JSON calls, status errors, retry, middleware, SSRF-safe transport |
+| [`httpclient/httpclienttest`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient/httpclienttest) | `github.com/hay-kot/appkit/httpclient/httpclienttest` | Test server, canned responses, and request recorder for httpclient |
 | [`mapx`](https://pkg.go.dev/github.com/hay-kot/appkit/mapx)               | `github.com/hay-kot/appkit/mapx`        | Generic mapping helpers for type conversion                         |
 | [`plugs`](https://pkg.go.dev/github.com/hay-kot/appkit/plugs)             | `github.com/hay-kot/appkit/plugs`       | Service lifecycle manager with graceful shutdown                    |
 | [`retry`](https://pkg.go.dev/github.com/hay-kot/appkit/retry)             | `github.com/hay-kot/appkit/retry`       | Context-aware retry with exponential, constant, or jittered backoff |
