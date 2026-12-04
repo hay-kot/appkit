@@ -25,34 +25,52 @@ func (st *stacktrace) Unwrap() error {
 func red(s string) string  { return "\033[31m" + s + "\033[0m" }
 func bold(s string) string { return "\033[1m" + s + "\033[0m" }
 
+// multiUnwrapper is implemented by errors.Join and by fmt.Errorf with more
+// than one %w verb.
+type multiUnwrapper interface {
+	Unwrap() []error
+}
+
 func stringer(err error) string {
 	str := strings.Builder{}
-	lastWasTraceable := false
+	writeTrace(&str, err, false)
+	return str.String()
+}
+
+// writeTrace writes err and its causes depth-first. afterTraceable is true when
+// the previous entry was a traceable error, which already printed err's text
+// after its "->".
+func writeTrace(str *strings.Builder, err error, afterTraceable bool) {
 	const indent = "    "
 
 	for err != nil {
 		traceable, ok := err.(*stacktrace) //nolint:errorlint
 		if !ok {
-			if !lastWasTraceable {
+			if !afterTraceable {
 				str.WriteString(red(bold("error: ")))
 				str.WriteRune('\n')
 				str.WriteString(indent)
 				str.WriteString(err.Error())
 				str.WriteRune('\n')
 			}
+			afterTraceable = false
 
-			maybeErr := errors.Unwrap(err)
-			if maybeErr == nil {
-				break
+			if multi, ok := err.(multiUnwrapper); ok { //nolint:errorlint
+				for _, e := range multi.Unwrap() {
+					// A trace with no cause ends without a newline.
+					if str.Len() > 0 && !strings.HasSuffix(str.String(), "\n") {
+						str.WriteRune('\n')
+					}
+					writeTrace(str, e, false)
+				}
+				return
 			}
 
-			lastWasTraceable = false
-			err = maybeErr
-
+			err = errors.Unwrap(err)
 			continue
 		}
 
-		lastWasTraceable = true
+		afterTraceable = true
 
 		str.WriteString(red(bold("trace error: ")))
 
@@ -63,7 +81,7 @@ func stringer(err error) string {
 		str.WriteString(indent)
 		str.WriteString(traceable.file)
 		str.WriteRune(':')
-		fmt.Fprintf(&str, "%d", traceable.line)
+		fmt.Fprintf(str, "%d", traceable.line)
 
 		// Function
 		str.WriteRune('\n')
@@ -80,8 +98,6 @@ func stringer(err error) string {
 
 		err = traceable.cause
 	}
-
-	return str.String()
 }
 
 func (st *stacktrace) String() string {
@@ -127,6 +143,7 @@ func TraceData(err error) (*StackTraceData, error) {
 }
 
 // TraceString returns a string representation of the error and all its causes.
+// It walks errors.Join and multi-%w errors depth-first.
 func TraceString(err error) string {
 	return stringer(err)
 }
@@ -142,9 +159,14 @@ type frame struct {
 
 // MarshalStack implements a custom JSON marshaller for errors that are traceable.
 // This was implemented for use within github.com/rs/zerolog package.
+//
+// It returns one frame per error in err's tree, depth-first, so the errors
+// inside errors.Join or a multi-%w fmt.Errorf each get their own frames.
 func MarshalStack(err error) any {
-	var frames []frame
+	return appendFrames(nil, err)
+}
 
+func appendFrames(frames []frame, err error) []frame {
 	for err != nil {
 		traceable, ok := err.(*stacktrace) //nolint:errorlint
 		if ok {
@@ -159,13 +181,14 @@ func MarshalStack(err error) any {
 			frames = append(frames, frame{Error: err.Error()})
 		}
 
-		unwrapped := errors.Unwrap(err)
-		if unwrapped == nil {
-			break
+		if multi, ok := err.(multiUnwrapper); ok { //nolint:errorlint
+			for _, e := range multi.Unwrap() {
+				frames = appendFrames(frames, e)
+			}
+			return frames
 		}
 
-		err = unwrapped
-		continue
+		err = errors.Unwrap(err)
 	}
 
 	return frames

@@ -162,6 +162,9 @@ Returns a standard error whose message starts with "file:line Func: ".
     type StackTraceData struct { Message, File, Function string; Line int; Cause error }
     func (s *StackTraceData) Loc() string                  // "file:line function"
 
+TraceString and MarshalStack walk the whole error tree depth-first, including
+every error inside errors.Join and fmt.Errorf with more than one %w.
+
 ### Path cleaning
 
     var OverrideCleaner func(path string) string           // default: full path
