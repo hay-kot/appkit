@@ -159,3 +159,33 @@ func TestLogWait_NoGoroutineLeakAfterMatch(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestEndpoint_IPv6BindHost(t *testing.T) {
+	c := &Container{Name: "x", host: "::1", ports: map[string]string{"80/tcp": "32768"}}
+	got, err := c.Endpoint(context.Background(), "80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "[::1]:32768" {
+		t.Fatalf("Endpoint = %q, want [::1]:32768", got)
+	}
+}
+
+func TestRun_IPv6BindHostPublishArg(t *testing.T) {
+	for _, bindHost := range []string{"::1", "[::1]"} {
+		t.Run(bindHost, func(t *testing.T) {
+			logPath := fakeDocker(t, `echo "$@" >> "$LOG"; echo abc123`+"\n")
+
+			c, err := Run(context.Background(), Options{Image: "img", Ports: []string{"80"}, BindHost: bindHost})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if calls := readLog(t, logPath); !strings.Contains(calls, "-p [::1]::80/tcp ") {
+				t.Fatalf("expected -p [::1]::80/tcp, calls:\n%s", calls)
+			}
+			if c.Host() != "::1" {
+				t.Fatalf("Host() = %q, want ::1", c.Host())
+			}
+		})
+	}
+}

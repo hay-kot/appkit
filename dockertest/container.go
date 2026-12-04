@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,6 +114,12 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 	if bindHost == "" {
 		bindHost = "127.0.0.1"
 	}
+	bindHost = strings.TrimSuffix(strings.TrimPrefix(bindHost, "["), "]")
+	publishHost := bindHost
+	if strings.Contains(bindHost, ":") {
+		// docker -p splits on ":", so an IPv6 host must carry brackets.
+		publishHost = "[" + bindHost + "]"
+	}
 
 	cidDir, err := os.MkdirTemp("", "dockertest-cid-")
 	if err != nil {
@@ -131,7 +138,7 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 		args = append(args, "-e", k+"="+v)
 	}
 	for _, p := range opts.Ports {
-		args = append(args, "-p", bindHost+"::"+normalizePort(p))
+		args = append(args, "-p", publishHost+"::"+normalizePort(p))
 	}
 	if opts.Platform != "" {
 		args = append(args, "--platform", opts.Platform)
@@ -283,7 +290,7 @@ func (c *Container) Endpoint(ctx context.Context, containerPort string) (string,
 	if err != nil {
 		return "", err
 	}
-	return c.Host() + ":" + p, nil
+	return net.JoinHostPort(c.Host(), p), nil
 }
 
 // ExecResult is the outcome of a [Container.Exec] call.
