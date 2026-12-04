@@ -1,6 +1,11 @@
 package httpclient
 
-import "net/http"
+import (
+	"context"
+	"io"
+	"net/http"
+	"time"
+)
 
 // DoerFunc lets a plain function satisfy [Doer].
 type DoerFunc func(*http.Request) (*http.Response, error)
@@ -70,4 +75,128 @@ func Header(key, value string) Middleware {
 			return next.Do(withHeader(req, key, value))
 		})
 	}
+}
+
+// HeaderFunc returns a Middleware that sets key to value(req.Context()) on
+// requests that do not set key yet. An empty value skips the header. Use it
+// for values that change per request, such as a request ID from the context
+// or the current tenant.
+func HeaderFunc(key string, value func(ctx context.Context) string) Middleware {
+	return func(next Doer) Doer {
+		return DoerFunc(func(req *http.Request) (*http.Response, error) {
+			if hasHeader(req, key) {
+				return next.Do(req)
+			}
+			if v := value(req.Context()); v != "" {
+				req = withHeader(req, key, v)
+			}
+			return next.Do(req)
+		})
+	}
+}
+
+// BasicAuth returns a Middleware that sets HTTP Basic credentials on
+// requests that have no Authorization header yet.
+func BasicAuth(username, password string) Middleware {
+	return func(next Doer) Doer {
+		return DoerFunc(func(req *http.Request) (*http.Response, error) {
+			if hasHeader(req, "Authorization") {
+				return next.Do(req)
+			}
+			req = req.Clone(req.Context())
+			req.SetBasicAuth(username, password)
+			return next.Do(req)
+		})
+	}
+}
+
+// UserAgent returns a Middleware that sets the User-Agent header on
+// requests that do not set it yet.
+func UserAgent(ua string) Middleware {
+	return Header("User-Agent", ua)
+}
+
+// Timeout returns a Middleware that ends a request after d. The time covers
+// the response body too: the deadline holds until the caller closes the
+// body. A deadline already on the request context that is earlier than d
+// still applies.
+func Timeout(d time.Duration) Middleware {
+	return func(next Doer) Doer {
+		return DoerFunc(func(req *http.Request) (*http.Response, error) {
+			ctx, cancel := context.WithTimeout(req.Context(), d)
+			resp, err := next.Do(req.WithContext(ctx))
+			if err != nil {
+				cancel()
+				return resp, err
+			}
+			resp.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+			return resp, nil
+		})
+	}
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnClose) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+// Event describes one request for [Log].
+type Event struct {
+	Method   string
+	URL      string // redacted with [RedactURL]
+	Status   int    // 0 on a transport error
+	Err      error
+	Duration time.Duration // until the response headers arrived
+}
+
+// Log returns a Middleware that calls fn once for each request after the
+// response headers arrive or the request fails. Adapt fn to the app's
+// logger:
+//
+//	httpclient.Log(func(e httpclient.Event) {
+//		slog.Info("http", "method", e.Method, "url", e.URL, "status", e.Status, "dur", e.Duration, "err", e.Err)
+//	})
+func Log(fn func(Event)) Middleware {
+	return func(next Doer) Doer {
+		return DoerFunc(func(req *http.Request) (*http.Response, error) {
+			start := time.Now()
+			resp, err := next.Do(req)
+			e := Event{
+				Method:   req.Method,
+				URL:      RedactURL(req.URL),
+				Err:      err,
+				Duration: time.Since(start),
+			}
+			if resp != nil {
+				e.Status = resp.StatusCode
+			}
+			fn(e)
+			return resp, err
+		})
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// AsTransport returns an [http.RoundTripper] that runs mws around next. A
+// nil next means [http.DefaultTransport]. Middlewares on a Client run once
+// per call; as a transport they run once for each redirect hop and can sit
+// under other transport wrappers, such as otelhttp:
+//
+//	hc := &http.Client{Transport: httpclient.AsTransport(nil, httpclient.Log(logFn))}
+//	c := httpclient.New(base, httpclient.WithHTTPClient(hc))
+func AsTransport(next http.RoundTripper, mws ...Middleware) http.RoundTripper {
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	d := wrap(DoerFunc(next.RoundTrip), mws)
+	return roundTripperFunc(d.Do)
 }
