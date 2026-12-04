@@ -3,6 +3,7 @@ package stackerr
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -20,6 +21,19 @@ func (st *stacktrace) Error() string {
 
 func (st *stacktrace) Unwrap() error {
 	return st.cause
+}
+
+// LogValue logs the error as a group with its message and its stack, so any
+// slog handler records the trace, including adapters such as
+// zerolog.NewSlogHandler. It applies when the logged error is the traceable
+// error itself, as with stackerr.Wrap(err) returned from a handler. A
+// traceable error wrapped by a non-traceable one, such as fmt.Errorf with %w,
+// logs as plain error text.
+func (st *stacktrace) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("msg", st.message),
+		slog.Any("stack", MarshalStack(st)),
+	)
 }
 
 func red(s string) string  { return "\033[31m" + s + "\033[0m" }

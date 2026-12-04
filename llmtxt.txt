@@ -415,6 +415,13 @@ Returns a standard error whose message starts with "file:line Func: ".
 TraceString and MarshalStack walk the whole error tree depth-first, including
 every error inside errors.Join and fmt.Errorf with more than one %w.
 
+### slog
+
+Traceable errors implement slog.LogValuer. slog.Any("error", err) logs a group
+{msg, stack}, where stack is the MarshalStack frames. Any slog handler resolves
+it, zerolog.NewSlogHandler included. It applies only when the logged error is
+itself traceable; fmt.Errorf("...: %w", traced) logs as plain text.
+
 ### Path cleaning
 
     var OverrideCleaner func(path string) string           // default: full path
