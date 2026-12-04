@@ -73,7 +73,14 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	defer m.releaseStarted()
 
-	ctx, cancel := signal.NotifyContext(ctx, m.opts.signals...)
+	// signal.NotifyContext with no signals relays every signal, so an empty
+	// list has to skip it to mean "no signal handling".
+	var cancel context.CancelFunc
+	if len(m.opts.signals) > 0 {
+		ctx, cancel = signal.NotifyContext(ctx, m.opts.signals...)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
 
 	var (
