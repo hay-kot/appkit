@@ -151,12 +151,16 @@ func (w *LogWait) WaitReady(ctx context.Context, c *Container) error {
 
 	lines := make(chan string, 32)
 	scanErr := make(chan error, 1)
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
 		s := bufio.NewScanner(rc)
 		s.Buffer(make([]byte, 64*1024), 1024*1024)
 		for s.Scan() {
 			select {
 			case lines <- s.Text():
+			case <-done:
+				return
 			case <-ctx.Done():
 				scanErr <- nil
 				close(lines)

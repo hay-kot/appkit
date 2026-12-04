@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +129,33 @@ func TestListeningPortWait_SilentServerIsReady(t *testing.T) {
 	defer cancel()
 	if err := WaitForListeningPort("80").WaitReady(ctx, containerFor(t, ln)); err != nil {
 		t.Fatalf("WaitReady: %v", err)
+	}
+}
+
+func TestLogWait_NoGoroutineLeakAfterMatch(t *testing.T) {
+	// One write that holds the match plus more lines than the internal channel
+	// buffers, so the scanner goroutine still has lines to send after the match.
+	logs := filepath.Join(t.TempDir(), "logs")
+	content := "ready\n" + strings.Repeat("line\n", 1000)
+	if err := os.WriteFile(logs, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeDocker(t, "cat "+logs+"; exec sleep 5\n")
+
+	if err := WaitForLog("ready").WaitReady(context.Background(), &Container{Name: "x"}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		buf := make([]byte, 1<<20)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if !strings.Contains(stacks, "(*LogWait).WaitReady.func") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("LogWait scanner goroutine still running after WaitReady returned:\n%s", stacks)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
