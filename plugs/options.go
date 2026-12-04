@@ -58,7 +58,7 @@ func WithTimeout(d time.Duration) Option {
 	return func(o *managerOpts) { o.timeout = d }
 }
 
-// WithLogger configures structured logging. Defaults to [applog.Nop].
+// WithLogger configures structured logging. Defaults to [Nop].
 func WithLogger(l Logger) Option {
 	return func(o *managerOpts) {
 		if l == nil {
