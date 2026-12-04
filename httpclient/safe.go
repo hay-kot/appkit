@@ -19,6 +19,7 @@ type AddressError struct {
 	Addr netip.AddrPort
 }
 
+// Error returns "httpclient: dial to ADDR not allowed".
 func (e *AddressError) Error() string {
 	return "httpclient: dial to " + e.Addr.String() + " not allowed"
 }
@@ -55,9 +56,11 @@ func AllowPrefixes(prefixes ...netip.Prefix) SafeOption {
 //     the target, and the check would not see the target.
 //   - The dialer checks each IP address it connects to. It blocks private,
 //     loopback, link-local, multicast, documentation, and other
-//     special-purpose IPv4 and IPv6 ranges, and any port that is not
-//     allowed (80 and 443 by default). It unmaps IPv4-mapped IPv6
-//     addresses before the check.
+//     special-purpose IPv4 ranges, any IPv6 address outside the global
+//     unicast range 2000::/3 or in a special-purpose range inside it, any
+//     address with an IPv6 zone, and any port that is not allowed (80 and
+//     443 by default). It unmaps IPv4-mapped IPv6 addresses before the
+//     check.
 //
 // The check runs on the address after DNS resolution, at each connect, so
 // it also covers redirects and DNS rebinding. A blocked dial fails with a
@@ -88,7 +91,10 @@ func (c *safeConfig) check(address string) error {
 		return err
 	}
 	ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
-	if !c.allowed(ap) {
+	// netip.Prefix.Contains is false for any address with a zone, so a zoned
+	// address would pass the blocklist. A public URL has no reason to carry a
+	// zone, so a zoned address is blocked outright.
+	if ap.Addr().Zone() != "" || !c.allowed(ap) {
 		return &AddressError{Addr: ap}
 	}
 	return nil
@@ -104,6 +110,9 @@ func (c *safeConfig) allowed(ap netip.AddrPort) bool {
 			return true
 		}
 	}
+	if addr.Is6() && !globalUnicast6.Contains(addr) {
+		return false
+	}
 	for _, p := range blockedPrefixes {
 		if p.Contains(addr) {
 			return false
@@ -111,6 +120,11 @@ func (c *safeConfig) allowed(ap netip.AddrPort) bool {
 	}
 	return true
 }
+
+// globalUnicast6 is the only IPv6 range IANA allocates for global unicast.
+// Everything outside it (IPv4-compatible, IPv4-translated, documentation,
+// reserved) is blocked.
+var globalUnicast6 = netip.MustParsePrefix("2000::/3")
 
 // blockedPrefixes holds the IANA special-purpose ranges that a request to a
 // public URL has no reason to reach.
@@ -140,6 +154,7 @@ var blockedPrefixes = func() []netip.Prefix {
 		"2001::/23",          // IETF protocol assignments, including Teredo
 		"2001:db8::/32",      // documentation
 		"2002::/16",          // 6to4, embeds IPv4 addresses
+		"3fff::/20",          // documentation (RFC 9637)
 		"fc00::/7",           // unique local
 		"fe80::/10",          // link-local
 		"fec0::/10",          // site-local (deprecated)

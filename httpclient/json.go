@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -93,15 +92,29 @@ func encodeBody(in any) (io.Reader, string, error) {
 	}
 }
 
-// transportError puts the redacted URL in err. *url.Error from
-// http.Client already names the method and URL, so only its URL changes.
+// transportError returns err with no secret from req's URL in its text.
+// A *url.Error already names the method and URL, so it only gets its URL
+// redacted; other errors are wrapped with the method and redacted URL.
 func transportError(req *http.Request, err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		ue.URL = RedactURL(req.URL)
-		return err
+	if _, ok := err.(*url.Error); ok { //nolint:errorlint // only a top-level *url.Error prints its URL first
+		return redactError(req, err)
 	}
 	return fmt.Errorf("httpclient: %s %s: %w", req.Method, RedactURL(req.URL), err)
+}
+
+// redactError returns err with the URL of a top-level *url.Error redacted.
+// It returns a copy, because the caller of next.Do may still hold the
+// original. Other errors are returned as they are.
+func redactError(req *http.Request, err error) error {
+	ue, ok := err.(*url.Error) //nolint:errorlint // see transportError
+	if !ok {
+		return err
+	}
+	redactedURL := RedactURL(req.URL)
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		redactedURL = RedactURL(u)
+	}
+	return &url.Error{Op: ue.Op, URL: redactedURL, Err: ue.Err}
 }
 
 // DecodeJSON decodes r.Body into a fresh T and closes the body. Use as:

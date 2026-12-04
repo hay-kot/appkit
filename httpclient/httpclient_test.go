@@ -637,3 +637,11 @@ func TestMiddleware_ConcurrentDoWithSharedRequest(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+type userID string
+
+func TestPathf_EscapesNamedStringTypes(t *testing.T) {
+	if got := httpclient.Pathf("/users/%s/repos", userID("a/b?c")); got != "/users/a%2Fb%3Fc/repos" {
+		t.Errorf("got %q", got)
+	}
+}

@@ -169,9 +169,14 @@ func TestRedactURL(t *testing.T) {
 	}{
 		{"https://h/p", "https://h/p"},
 		{"https://h/p?page=1", "https://h/p?page=1"},
-		{"https://h/p?api_key=s3&page=1", "https://h/p?api_key=xxxxx&page=1"},
+		{"https://h/p?page=1&api_key=s3", "https://h/p?page=1&api_key=xxxxx"},
 		{"https://h/p?Token=a&token=b", "https://h/p?Token=xxxxx&token=xxxxx"},
-		{"https://u:pw@h/p", "https://u:xxxxx@h/p"},
+		{"https://u:pw@h/p", "https://xxxxx@h/p"},
+		{"https://ghp_token@h/p", "https://xxxxx@h/p"},
+		{"https://h/p?token=s3cr3t;v=1", "https://h/p?token=xxxxx;v=1"},
+		{"https://h/p?api_key=s3cr3t%zz&page=2", "https://h/p?api_key=xxxxx&page=2"},
+		{"https://h/p?%zz=1&key=k", "https://h/p?%zz=1&key=xxxxx"},
+		{"https://h/p?b=2&token&a=1", "https://h/p?b=2&token&a=1"},
 	}
 	for _, tt := range tests {
 		u, err := url.Parse(tt.in)

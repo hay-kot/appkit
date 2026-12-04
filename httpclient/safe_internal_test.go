@@ -31,6 +31,14 @@ func TestSafeConfig_Check(t *testing.T) {
 		{"[64:ff9b::a00:1]:443", false},
 		{"[2002:a00:1::]:443", false},
 		{"[ff02::1]:443", false},
+		{"[::1%lo0]:80", false},
+		{"[fe80::1%en0]:443", false},
+		{"[2606:2800:220:1::%en0]:443", false},
+		{"[::7f00:1]:80", false},
+		{"[::ffff:0:7f00:1]:80", false},
+		{"[3fff::1]:80", false},
+		{"[5f00::1]:80", false},
+		{"[4000::1]:80", false},
 	}
 	for _, tt := range tests {
 		err := def.check(tt.addr)

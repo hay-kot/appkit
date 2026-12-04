@@ -149,9 +149,9 @@ func (b *cancelOnClose) Close() error {
 // Event describes one request for [Log].
 type Event struct {
 	Method   string
-	URL      string // redacted with [RedactURL]
-	Status   int    // 0 on a transport error
-	Err      error
+	URL      string        // redacted with [RedactURL]
+	Status   int           // 0 on a transport error
+	Err      error         // a *url.Error has its URL redacted
 	Duration time.Duration // until the response headers arrived
 }
 
@@ -170,7 +170,7 @@ func Log(fn func(Event)) Middleware {
 			e := Event{
 				Method:   req.Method,
 				URL:      RedactURL(req.URL),
-				Err:      err,
+				Err:      redactError(req, err),
 				Duration: time.Since(start),
 			}
 			if resp != nil {

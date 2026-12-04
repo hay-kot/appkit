@@ -223,3 +223,23 @@ func TestClient_GetJSONPerCallMiddleware(t *testing.T) {
 		t.Errorf("X-Call = %q", got)
 	}
 }
+
+func TestTransportErrors_AreRedactedWithoutChangingTheOriginal(t *testing.T) {
+	var logged error
+	c := httpclient.New("http://127.0.0.1:1", httpclient.WithMiddleware(
+		httpclient.Log(func(e httpclient.Event) { logged = e.Err }),
+	))
+	ctx := context.Background()
+
+	_, err := c.Get(ctx, "/x?access_token=hunter2") //nolint:bodyclose // err path
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("verb method error = %v, want redacted", err)
+	}
+	if logged == nil || strings.Contains(logged.Error(), "hunter2") {
+		t.Errorf("Log Event.Err = %v, want redacted", logged)
+	}
+	var ue *url.Error
+	if !errors.As(logged, &ue) {
+		t.Errorf("Log Event.Err = %T, want *url.Error", logged)
+	}
+}

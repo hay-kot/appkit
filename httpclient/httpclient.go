@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -116,9 +117,11 @@ func splitBaseQuery(baseURL string) (string, url.Values) {
 // closest to the caller, and all per-call middleware run before the chain
 // configured on the client. Because [Header], [BearerAuth], and [JSONContent]
 // set only missing headers, a header on req or from per-call middleware
-// takes precedence over the same header from client middleware.
+// takes precedence over the same header from client middleware. A
+// *url.Error from the transport has its URL redacted with [RedactURL].
 func (c *Client) Do(req *http.Request, mws ...Middleware) (*http.Response, error) {
-	return wrap(c.doer, mws).Do(req)
+	resp, err := wrap(c.doer, mws).Do(req)
+	return resp, redactError(req, err)
 }
 
 // Get issues a GET request to path (joined with the base URL if relative).
@@ -152,7 +155,7 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, mw
 	if err != nil {
 		return nil, err
 	}
-	return wrap(c.doer, mws).Do(req)
+	return c.Do(req, mws...)
 }
 
 // NewRequest returns a request for method and path, with path joined to the
@@ -163,7 +166,8 @@ func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Re
 	return http.NewRequestWithContext(ctx, method, c.url(path), body)
 }
 
-// Pathf formats a path like [fmt.Sprintf] and escapes every string argument
+// Pathf formats a path like [fmt.Sprintf] and escapes every argument whose
+// type is string or a type defined on string, such as type UserID string,
 // with [url.PathEscape] first, so an ID that contains "/" or "?" stays one
 // path segment. Arguments of other types are formatted as they are.
 //
@@ -171,8 +175,8 @@ func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Re
 func Pathf(format string, args ...any) string {
 	escaped := make([]any, len(args))
 	for i, arg := range args {
-		if s, ok := arg.(string); ok {
-			arg = url.PathEscape(s)
+		if v := reflect.ValueOf(arg); v.Kind() == reflect.String {
+			arg = url.PathEscape(v.String())
 		}
 		escaped[i] = arg
 	}

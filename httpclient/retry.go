@@ -21,6 +21,7 @@ type retryConfig struct {
 	retryIf       func(*http.Response, error) bool
 	nonIdempotent bool
 	maxWait       time.Duration
+	onRetry       func(attempt int, resp *http.Response, err error, wait time.Duration)
 }
 
 // RetryAttempts sets the total number of calls, including the first. The
@@ -40,9 +41,10 @@ func RetryBackoff(b retry.Backoff) RetryOption {
 }
 
 // RetryIf replaces the check that decides whether a result is worth a new
-// attempt. resp is nil when err is not nil. The default retries transport
-// errors other than context cancellation and deadline, and the statuses
-// 429, 500, 502, 503, and 504.
+// attempt. resp is nil when err is not nil. The default retries every
+// transport error, including a per-attempt timeout, and the statuses 429,
+// 500, 502, 503, and 504. Retry never retries once the request context is
+// done, whatever fn returns.
 func RetryIf(fn func(resp *http.Response, err error) bool) RetryOption {
 	return func(c *retryConfig) {
 		if fn != nil {
@@ -56,6 +58,14 @@ func RetryIf(fn func(resp *http.Response, err error) bool) RetryOption {
 // duplicates.
 func RetryNonIdempotent() RetryOption {
 	return func(c *retryConfig) { c.nonIdempotent = true }
+}
+
+// RetryOnRetry sets fn to run after a failed attempt that [Retry] will
+// repeat, before the wait. attempt is the 1-based number of the failed
+// attempt. resp is that attempt's response, or nil when err is the transport
+// error; do not read or close resp. Use it to log or count retries.
+func RetryOnRetry(fn func(attempt int, resp *http.Response, err error, wait time.Duration)) RetryOption {
+	return func(c *retryConfig) { c.onRetry = fn }
 }
 
 // RetryMaxWait sets the longest Retry-After wait that [Retry] honors. The
@@ -77,7 +87,8 @@ func RetryMaxWait(d time.Duration) RetryOption {
 // with a Retry-After header, the next attempt waits for that time in place
 // of the backoff (see [RetryMaxWait]).
 //
-// Retry drains and closes each response it discards. When the attempts run
+// Retry drains and closes each response it discards. Use [RetryOnRetry] to
+// log retries. When the attempts run
 // out, it returns the last response or error as is, so status checks stay in
 // one place. When the request context ends during a wait, it returns the
 // context error.
@@ -168,7 +179,7 @@ func (cfg *retryConfig) do(next Doer, req *http.Request) (*http.Response, error)
 		}
 		lastErr = errRetryable
 		return lastErr
-	}, retry.WithAttempts(cfg.attempts), retry.WithBackoff(backoff))
+	}, cfg.doOptions(backoff, &resp, &respErr)...)
 
 	if rewindErr != nil {
 		return nil, rewindErr
@@ -183,6 +194,16 @@ func (cfg *retryConfig) do(next Doer, req *http.Request) (*http.Response, error)
 		return nil, err
 	}
 	return resp, respErr
+}
+
+func (cfg *retryConfig) doOptions(backoff retry.Backoff, resp **http.Response, respErr *error) []retry.Option {
+	opts := []retry.Option{retry.WithAttempts(cfg.attempts), retry.WithBackoff(backoff)}
+	if cfg.onRetry != nil {
+		opts = append(opts, retry.WithOnRetry(func(attempt int, _ error, wait time.Duration) {
+			cfg.onRetry(attempt, *resp, *respErr, wait)
+		}))
+	}
+	return opts
 }
 
 // rewind returns the request for attempt number calls (0 is the first).
@@ -202,9 +223,13 @@ func rewind(req *http.Request, calls int) (*http.Request, error) {
 	return r, nil
 }
 
+// defaultRetryIf retries every transport error. A per-attempt deadline, such
+// as one from [Timeout] under Retry, is worth a new attempt; the end of the
+// caller's own context needs no check here, because retry.Do stops when it
+// is done.
 func defaultRetryIf(resp *http.Response, err error) bool {
 	if err != nil {
-		return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+		return true
 	}
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,

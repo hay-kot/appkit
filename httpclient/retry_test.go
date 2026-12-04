@@ -140,16 +140,66 @@ func TestRetry_TransportErrors(t *testing.T) {
 	}
 
 	calls.Store(0)
+	ctx, cancel := context.WithCancel(context.Background())
 	canceled := func(httpclient.Doer) httpclient.Doer {
 		return httpclient.DoerFunc(func(*http.Request) (*http.Response, error) {
 			calls.Add(1)
+			cancel()
 			return nil, context.Canceled
 		})
 	}
 	c = httpclient.New("http://example.invalid", httpclient.WithMiddleware(httpclient.Retry(noWait()), canceled))
-	_, _ = c.Get(context.Background(), "/") //nolint:bodyclose // err path
+	_, _ = c.Get(ctx, "/") //nolint:bodyclose // err path
 	if calls.Load() != 1 {
-		t.Errorf("context.Canceled retried: %d calls", calls.Load())
+		t.Errorf("retried after the request context ended: %d calls", calls.Load())
+	}
+}
+
+func TestRetry_RetriesPerAttemptTimeout(t *testing.T) {
+	var calls atomic.Int32
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
+	c := httpclient.New(s.URL, httpclient.WithMiddleware(
+		httpclient.Retry(noWait()),
+		httpclient.Timeout(100*time.Millisecond),
+	))
+	resp, err := c.Get(context.Background(), "/")
+	if err != nil {
+		t.Fatalf("want the second attempt to succeed, got %v", err)
+	}
+	_ = resp.Body.Close()
+	if calls.Load() != 2 {
+		t.Errorf("calls = %d, want 2", calls.Load())
+	}
+}
+
+func TestRetryOnRetry(t *testing.T) {
+	var calls atomic.Int32
+	type seen struct {
+		attempt int
+		status  int
+	}
+	var got []seen
+	hook := httpclient.RetryOnRetry(func(attempt int, resp *http.Response, err error, _ time.Duration) {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		got = append(got, seen{attempt, status})
+	})
+	c := httpclient.New(flaky(t, &calls, nil, 503, 502), httpclient.WithMiddleware(httpclient.Retry(noWait(), hook)))
+	resp, err := c.Get(context.Background(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(got) != 2 || got[0] != (seen{1, 503}) || got[1] != (seen{2, 502}) {
+		t.Errorf("hook calls = %+v", got)
 	}
 }
 

@@ -35,8 +35,8 @@ type StatusError struct {
 	Body       []byte
 }
 
-// Error returns "METHOD URL: STATUS" followed by ": MESSAGE" when
-// [StatusError.Message] finds one.
+// Error returns "httpclient: METHOD URL: STATUS" followed by ": MESSAGE"
+// when [StatusError.Message] finds one.
 func (e *StatusError) Error() string {
 	var b strings.Builder
 	b.WriteString("httpclient: ")
@@ -184,6 +184,7 @@ type BodyTooLargeError struct {
 	Limit int64
 }
 
+// Error returns "httpclient: response body exceeds N bytes".
 func (e *BodyTooLargeError) Error() string {
 	return "httpclient: response body exceeds " + strconv.FormatInt(e.Limit, 10) + " bytes"
 }
@@ -207,33 +208,54 @@ var sensitiveQueryKeys = map[string]bool{
 	"sig":           true,
 }
 
-// RedactURL returns u as a string with the userinfo password and the values
-// of token-like query parameters (token, access_token, refresh_token,
-// id_token, api_key, apikey, key, password, secret, client_secret,
-// signature, sig; case-insensitive) replaced with "xxxxx". It does not
+// RedactURL returns u as a string with any userinfo (user name and
+// password) and the values of token-like query parameters (token,
+// access_token, refresh_token, id_token, api_key, apikey, key, password,
+// secret, client_secret, signature, sig; case-insensitive) replaced with
+// "xxxxx". It works on the raw query, so a pair that [url.ParseQuery]
+// rejects, such as one with ";" or a bad escape, is still masked. It does not
 // change u.
 func RedactURL(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	if u.RawQuery == "" {
-		return u.Redacted()
+	cp := *u
+	if cp.User != nil {
+		cp.User = url.User(redacted)
 	}
-	q := u.Query()
-	changed := false
-	for k, vs := range q {
-		if !sensitiveQueryKeys[strings.ToLower(k)] {
+	cp.RawQuery = redactQuery(cp.RawQuery)
+	return cp.String()
+}
+
+// redactQuery masks sensitive values in a raw query and keeps every other
+// byte as it was, so the result matches what was sent.
+func redactQuery(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	var b strings.Builder
+	start := 0
+	for i := 0; i <= len(raw); i++ {
+		if i < len(raw) && raw[i] != '&' && raw[i] != ';' {
 			continue
 		}
-		for i := range vs {
-			vs[i] = redacted
+		b.WriteString(redactPair(raw[start:i]))
+		if i < len(raw) {
+			b.WriteByte(raw[i])
 		}
-		changed = true
+		start = i + 1
 	}
-	if !changed {
-		return u.Redacted()
+	return b.String()
+}
+
+func redactPair(pair string) string {
+	rawKey, _, hasValue := strings.Cut(pair, "=")
+	key, err := url.QueryUnescape(rawKey)
+	if err != nil {
+		key = rawKey
 	}
-	cp := *u
-	cp.RawQuery = q.Encode()
-	return cp.Redacted()
+	if !hasValue || !sensitiveQueryKeys[strings.ToLower(key)] {
+		return pair
+	}
+	return rawKey + "=" + redacted
 }

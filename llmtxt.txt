@@ -160,14 +160,15 @@ Requests and responses stay net/http types.
     func (c *Client) Patch(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
     func (c *Client) Delete(ctx context.Context, path string, mws ...Middleware) (*http.Response, error)
 
-    func Pathf(format string, args ...any) string        // url.PathEscape on string args
+    func Pathf(format string, args ...any) string        // url.PathEscape on string-kinded args
 
 SendJSON body by type of in: nil sends no body; url.Values sends a form;
 io.Reader is sent as is; anything else is JSON with Content-Type
 application/json. A non-2xx response gives *StatusError, passed through the
 WithErrorFunc function (nil result keeps the StatusError). A body over the
 limit gives *BodyTooLargeError. 204 or Out = NoContent skips decoding.
-Transport errors keep *url.Error with the URL redacted. Absolute URLs
+Transport errors keep *url.Error with the URL redacted (also from Do and
+the verb methods). Absolute URLs
 (http://, https://) bypass the base URL.
 
 ### Errors
@@ -188,7 +189,7 @@ Transport errors keep *url.Error with the URL redacted. Absolute URLs
     func CheckStatus(resp *http.Response) error // nil for 2xx (body left open); else closes body, *StatusError
     func DecodeJSON[T any](resp *http.Response) (T, error) // non-2xx: *StatusError; 10 MiB cap
     type BodyTooLargeError struct{ Limit int64 }
-    func RedactURL(u *url.URL) string          // masks password and token-like query values
+    func RedactURL(u *url.URL) string          // masks all userinfo and token-like query values (raw query)
     func JSONBody(v any) *bytes.Reader         // panics on marshal error
 
 An ErrorFunc should wrap se with %w so IsStatus still matches.
@@ -209,7 +210,7 @@ An ErrorFunc should wrap se with %w so IsStatus still matches.
     func JSONContent() Middleware
     func Timeout(d time.Duration) Middleware   // deadline holds until the body is closed
     func Log(fn func(Event)) Middleware
-    type Event struct { Method, URL string; Status int; Err error; Duration time.Duration }
+    type Event struct { Method, URL string; Status int; Err error; Duration time.Duration } // URL and *url.Error redacted
     func AsTransport(next http.RoundTripper, mws ...Middleware) http.RoundTripper // nil next = DefaultTransport
 
 Middlewares run outer-first: per-call middleware, then client middleware in
@@ -225,10 +226,11 @@ middlewares once per redirect hop, under wrappers such as otelhttp.
     func RetryIf(fn func(resp *http.Response, err error) bool) RetryOption
     func RetryNonIdempotent() RetryOption
     func RetryMaxWait(d time.Duration) RetryOption       // default 10s
+    func RetryOnRetry(fn func(attempt int, resp *http.Response, err error, wait time.Duration)) RetryOption
     func RetryAfter(resp *http.Response) (time.Duration, bool)
 
-Default: retries transport errors (not context cancel/deadline) and 429,
-500, 502, 503, 504; only GET, HEAD, OPTIONS, TRACE, PUT, DELETE or requests
+Default: retries transport errors (including a per-attempt Timeout under
+Retry) and 429, 500, 502, 503, 504; never once the request context is done; only GET, HEAD, OPTIONS, TRACE, PUT, DELETE or requests
 with an Idempotency-Key header; bodies replay through GetBody (no GetBody,
 no retry). Retry-After on 429/503 replaces the backoff; a Retry-After over
 RetryMaxWait stops and returns that response. The last response is
@@ -246,7 +248,7 @@ For URLs that come from users (SSRF). Clone of http.DefaultTransport with
 Proxy nil; net.Dialer.Control checks each dialed IP and port after DNS, so
 redirects and DNS rebinding are covered. Blocks private, loopback,
 link-local, multicast, NAT64, 6to4, documentation and other special-purpose
-ranges.
+ranges, IPv6 outside 2000::/3, and any address with an IPv6 zone.
 
 Example:
 
