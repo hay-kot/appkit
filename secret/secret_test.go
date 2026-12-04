@@ -3,6 +3,7 @@ package secret_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/hay-kot/appkit/secret"
 )
+
+const redactedText = "[redacted]"
 
 func TestSecret_LiteralValue(t *testing.T) {
 	var s secret.Secret
@@ -72,6 +75,50 @@ func TestSecret_StringAlwaysRedacted(t *testing.T) {
 	s := secret.Secret("super-secret-value")
 	if got := s.String(); got != "[redacted]" {
 		t.Errorf("want [redacted], got %q", got)
+	}
+}
+
+func TestSecret_FmtVerbsRedact(t *testing.T) {
+	const raw = "super-secret-value"
+	hexRaw := fmt.Sprintf("%x", raw)
+	s := secret.Secret(raw)
+	for _, verb := range []string{"%v", "%s", "%q", "%x", "%X", "%+v", "%#v", "%d", "%10.3s"} {
+		out := fmt.Sprintf(verb, s)
+		if strings.Contains(out, raw) || strings.Contains(strings.ToLower(out), hexRaw) {
+			t.Errorf("%s leaks: %s", verb, out)
+		}
+	}
+
+	want := map[string]string{
+		"%v":   redactedText,
+		"%s":   redactedText,
+		"%q":   `"[redacted]"`,
+		"%12s": "  [redacted]",
+		"%#v":  redactedText,
+		"%d":   redactedText,
+	}
+	for verb, w := range want {
+		if got := fmt.Sprintf(verb, s); got != w {
+			t.Errorf("%s: want %q, got %q", verb, w, got)
+		}
+	}
+}
+
+func TestSecret_FmtContainersRedact(t *testing.T) {
+	const raw = "super-secret-value"
+	type config struct{ Key secret.Secret }
+	values := []any{
+		config{Key: raw},
+		&config{Key: raw},
+		[]secret.Secret{raw},
+		map[string]secret.Secret{"k": raw},
+	}
+	for _, v := range values {
+		for _, verb := range []string{"%v", "%+v", "%#v"} {
+			if out := fmt.Sprintf(verb, v); strings.Contains(out, raw) {
+				t.Errorf("%T %s leaks: %s", v, verb, out)
+			}
+		}
 	}
 }
 

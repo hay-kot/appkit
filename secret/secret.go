@@ -6,6 +6,7 @@ package secret
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -31,6 +32,26 @@ func (s Secret) Value() string { return string(s) }
 
 // String implements fmt.Stringer and always returns "[redacted]".
 func (s Secret) String() string { return redacted }
+
+// GoString implements fmt.GoStringer and always returns "[redacted]", so the
+// %#v verb does not print the secret.
+func (s Secret) GoString() string { return redacted }
+
+// Format implements fmt.Formatter so that no verb prints the secret. The %s,
+// %v, and %q verbs format "[redacted]" with the given flags, width, and
+// precision; %#v and every other verb write "[redacted]" as-is.
+func (s Secret) Format(f fmt.State, verb rune) {
+	switch {
+	case verb == 'v' && f.Flag('#'):
+		_, _ = io.WriteString(f, s.GoString())
+	case verb == 's', verb == 'v', verb == 'q':
+		_, _ = fmt.Fprintf(f, fmt.FormatString(f, verb), redacted)
+	default:
+		// fmt reports a mismatched verb such as %d by printing the raw value,
+		// so unsupported verbs must not fall through to fmt.
+		_, _ = io.WriteString(f, redacted)
+	}
+}
 
 // MarshalText implements encoding.TextMarshaler. Always emits "[redacted]".
 func (s Secret) MarshalText() ([]byte, error) {
