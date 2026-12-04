@@ -31,6 +31,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -113,7 +114,16 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 		bindHost = "127.0.0.1"
 	}
 
-	args := []string{"run", "-d", "--name", name, "--label", LabelKey + "=1"}
+	cidDir, err := os.MkdirTemp("", "dockertest-cid-")
+	if err != nil {
+		return nil, fmt.Errorf("dockertest: create cidfile dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(cidDir) }()
+	// docker refuses to overwrite an existing cidfile, so the path points into
+	// a fresh directory rather than at a pre-created temp file.
+	cidFile := filepath.Join(cidDir, "cid")
+
+	args := []string{"run", "-d", "--cidfile", cidFile, "--name", name, "--label", LabelKey + "=1"}
 	for k, v := range opts.Labels {
 		args = append(args, "--label", k+"="+v)
 	}
@@ -131,10 +141,12 @@ func Run(ctx context.Context, opts Options) (*Container, error) {
 
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	if err != nil {
-		// docker run -d may have created the container before the CLI was
-		// killed (e.g. ctx deadline during image pull). Best-effort cleanup
-		// by name so callers never see a half-created orphan.
-		_, _ = exec.Command("docker", "rm", "-f", name).CombinedOutput()
+		// docker run -d may have created the container before it failed or
+		// was killed. Remove it by the ID from --cidfile, never by name: on a
+		// name conflict the name belongs to someone else's container.
+		if id, rerr := os.ReadFile(cidFile); rerr == nil && len(bytes.TrimSpace(id)) > 0 {
+			_, _ = exec.Command("docker", "rm", "-f", string(bytes.TrimSpace(id))).CombinedOutput()
+		}
 		return nil, fmt.Errorf("dockertest: docker run: %w: %s", err, bytes.TrimSpace(out))
 	}
 

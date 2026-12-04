@@ -405,6 +405,24 @@ func TestTerminate_IsIdempotentForMissingContainer(t *testing.T) {
 	}
 }
 
+func TestRun_NameConflictKeepsExistingContainer(t *testing.T) {
+	requireDocker(t)
+	t.Parallel()
+	ctx := testCtx(t)
+
+	name := "appkit-dockertest-conflict-" + randHex(t)
+	first := dockertest.Start(t, dockertest.Options{Image: alpineImage, Name: name, Cmd: sleepCmd})
+
+	_, err := dockertest.Run(ctx, dockertest.Options{Image: alpineImage, Name: name, Cmd: sleepCmd})
+	if err == nil {
+		t.Fatal("expected name conflict error")
+	}
+	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "id="+first.ID).Output()
+	if strings.TrimSpace(string(out)) == "" {
+		t.Fatalf("failed Run removed the pre-existing container %s (err: %v)", name, err)
+	}
+}
+
 // randHex returns a short random hex string for unique container names.
 func randHex(t *testing.T) string {
 	t.Helper()
