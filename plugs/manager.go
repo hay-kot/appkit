@@ -10,8 +10,10 @@ import (
 // Manager runs a group of [Plugin]s concurrently and coordinates shutdown.
 //
 // A single Manager may be reused across sequential [Manager.Start] calls; the
-// shutdown signal is re-armed on each run. Overlapping Start calls return
-// [ErrManagerAlreadyStarted].
+// shutdown signal is re-armed on each run. Start returns
+// [ErrManagerAlreadyStarted] while an earlier run is active. A run stays
+// active until all of its plugins exit, which can be after its Start returned
+// with a shutdown timeout.
 type Manager struct {
 	mu       sync.Mutex
 	started  bool
@@ -61,8 +63,8 @@ func (m *Manager) Shutdown() {
 // context cancelling, one of the configured signals firing, [Manager.Shutdown]
 // being called, or a plugin returning an error.
 //
-// Returns nil on clean shutdown, [ErrManagerAlreadyStarted] if an earlier
-// Start has not yet returned, or a *[PluginErrors] aggregating any plugin
+// Returns nil on clean shutdown, [ErrManagerAlreadyStarted] if plugins from
+// an earlier Start are still running, or a *[PluginErrors] aggregating any plugin
 // failures (including a shutdown timeout if plugins fail to exit within
 // WithTimeout).
 func (m *Manager) Start(ctx context.Context) error {
@@ -70,7 +72,6 @@ func (m *Manager) Start(ctx context.Context) error {
 	if !ok {
 		return ErrManagerAlreadyStarted
 	}
-	defer m.releaseStarted()
 
 	// signal.NotifyContext with no signals relays every signal, so an empty
 	// list has to skip it to mean "no signal handling".
@@ -120,8 +121,12 @@ func (m *Manager) Start(ctx context.Context) error {
 			}
 		}(p)
 	}
+	// The run ends when the plugins exit, not when Start returns: after a
+	// shutdown timeout they may still be running, and a new Start must not
+	// launch them a second time.
 	go func() {
 		wg.Wait()
+		m.releaseStarted()
 		close(done)
 	}()
 

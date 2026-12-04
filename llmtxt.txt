@@ -284,6 +284,10 @@ is done are never retried. Filter sentinels such as http.ErrServerClosed.
     func (m *Manager) Start(ctx context.Context) error
     func (m *Manager) Shutdown()
 
+A Manager can be reused for sequential Start calls. Start returns
+ErrManagerAlreadyStarted while plugins from an earlier run still run, which
+includes the time after a shutdown timeout until those plugins exit.
+
 ### Options
 
     func WithSignals(sigs ...os.Signal) Option    // default: SIGINT, SIGTERM
