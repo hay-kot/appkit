@@ -40,11 +40,12 @@ slice. Discards partial results on error.
     func (p *Pool) Close()
 
 Fixed-size worker pool with bounded job queue. Submit blocks when the queue
-is full; TrySubmit returns false instead. Close waits for in-flight jobs to
-finish.
+is full; TrySubmit returns false instead. Close cancels the job ctx, runs
+every job still in the queue, and waits for all workers to exit. Do not call
+Close from inside a job: it never returns.
 
     type Job func(ctx context.Context)
-    type PoolOption func(*poolConfig)
+    type PoolOption func(*Pool)
     func WithPanicHandler(fn func(recovered any)) PoolOption
 
 Example:
@@ -82,6 +83,7 @@ registers tb.Cleanup for automatic teardown.
         Labels   map[string]string
         Wait     Wait              // readiness check
         Platform string            // e.g. "linux/amd64"
+        BindHost string            // host interface for published ports; default "127.0.0.1"
     }
 
 ### Container
@@ -91,6 +93,7 @@ registers tb.Cleanup for automatic teardown.
         Name string
     }
     func (c *Container) Host() string
+    func (c *Container) InternalIP(ctx context.Context) (string, error)
     func (c *Container) MappedPort(ctx context.Context, containerPort string) (string, error)
     func (c *Container) Endpoint(ctx context.Context, containerPort string) (string, error)
     func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error)
@@ -290,7 +293,7 @@ and coordinates graceful shutdown on signals or explicit Shutdown calls.
 ### Error Types
 
     var ErrManagerAlreadyStarted
-    type PluginErrors []error
+    type PluginErrors struct{ Errors []error }
     type PanicError struct { Name string; Value any }
 
 Example:
@@ -326,9 +329,11 @@ structs — String() and MarshalText/JSON always return "[redacted]".
 
 ### Secret
 
-    type Secret struct{ ... }
-    func (s Secret) Value() string              // panics if not unmarshaled
+    type Secret string
+    func (s Secret) Value() string              // resolved value; a zero Secret returns ""
     func (s Secret) String() string             // always "[redacted]"
+    func (s Secret) GoString() string           // always "[redacted]", so %#v is safe
+    func (s Secret) Format(f fmt.State, verb rune) // every verb, including %d and %x, prints "[redacted]"
     func (s Secret) MarshalText() ([]byte, error)
     func (s *Secret) UnmarshalText([]byte) error
     func (s Secret) MarshalJSON() ([]byte, error)
@@ -337,10 +342,10 @@ structs — String() and MarshalText/JSON always return "[redacted]".
 ### Resolvers
 
     type Resolver func(value string) (string, error)
-    func Register(prefix string, fn Resolver)
+    func Register(prefix string, fn Resolver)   // call from init(); panics on "", ':' in prefix, nil fn, or duplicate
 
 Built-in prefixes:
-- "env:VAR_NAME"   — reads os.Getenv(VAR_NAME)
+- "env:VAR_NAME"   — reads VAR_NAME; unmarshal fails if it is unset
 - "file:/path"     — reads file contents, strips trailing newlines
 - plain strings    — passed through as-is
 
