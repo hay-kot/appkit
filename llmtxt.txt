@@ -87,7 +87,7 @@ it sets. There is no built-in order.
     func WithEnv(prefix string, environ []string) Option
     func WithArgs(args []string, opts ...ArgsOption) Option
     func WithMap(name string, m map[string]any) Option   // file-shaped tree; unknown keys error
-    func WithLookup(name string, fn func(f Field) (string, bool)) Option
+    func WithFieldFunc(name string, fn func(f Field) (string, bool)) Option  // called per field; name is a label
     func WithDescription(text string) Option       // help NAME text, not a layer
 
     func Rest(dst *[]string) ArgsOption            // keep positional args; else they error

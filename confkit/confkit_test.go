@@ -290,10 +290,10 @@ func TestHelp(t *testing.T) {
 	}
 }
 
-func TestWithMapAndLookup(t *testing.T) {
+func TestWithMapAndFieldFunc(t *testing.T) {
 	cfg := mustLoad(t,
 		confkit.WithMap("fixture", map[string]any{"db": map[string]any{"port": 1}}),
-		confkit.WithLookup("vault", func(f confkit.Field) (string, bool) {
+		confkit.WithFieldFunc("vault", func(f confkit.Field) (string, bool) {
 			return "from-vault", f.Key == "db.host"
 		}),
 	)

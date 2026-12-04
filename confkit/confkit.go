@@ -14,7 +14,7 @@ import (
 var ErrHelp = errors.New("confkit: help requested")
 
 // Option configures a [Loader]. Layer options ([WithDefaults], [WithFunc],
-// [WithFile], [WithEnv], [WithArgs], [WithMap], [WithLookup]) run in the order
+// [WithFile], [WithEnv], [WithArgs], [WithMap], [WithFieldFunc]) run in the order
 // they are passed, and a later layer wins over an earlier one for every value
 // it sets. Other options can appear anywhere.
 type Option interface {

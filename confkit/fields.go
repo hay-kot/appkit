@@ -21,7 +21,7 @@ var (
 )
 
 // Field describes one configurable value of the struct a [Loader] fills.
-// [WithLookup] functions receive it to decide which value to return.
+// [WithFieldFunc] functions receive it to decide which value to return.
 type Field struct {
 	Path    string   // Go field path, such as "Postgres.Host"
 	Key     string   // file key, such as "postgres.host"

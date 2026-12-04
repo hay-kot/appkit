@@ -247,21 +247,23 @@ func (l mapLayer) apply(r *run) []error {
 	return assignTree(r.root, r.tbl, "", tree, "map "+l.name, true)
 }
 
-// WithLookup asks fn for every field that has a string form. When fn returns
-// ok, the value is parsed with the same rules as env values.
-func WithLookup(name string, fn func(f Field) (value string, ok bool)) Option {
-	return optionFunc(func(s *settings) error { return s.add(lookupLayer{name: name, fn: fn}) })
+// WithFieldFunc calls fn once for every field that has a string form, such as
+// a secret store keyed by [Field.Key]. When fn returns ok, the value is parsed
+// with the same rules as env values. name only labels the layer in help
+// output and errors.
+func WithFieldFunc(name string, fn func(f Field) (value string, ok bool)) Option {
+	return optionFunc(func(s *settings) error { return s.add(fieldFuncLayer{name: name, fn: fn}) })
 }
 
-type lookupLayer struct {
+type fieldFuncLayer struct {
 	name string
 	fn   func(Field) (string, bool)
 }
 
-func (l lookupLayer) sourceName() string { return l.name }
-func (lookupLayer) collect(*run) error   { return nil }
+func (l fieldFuncLayer) sourceName() string { return l.name }
+func (fieldFuncLayer) collect(*run) error   { return nil }
 
-func (l lookupLayer) apply(r *run) []error {
+func (l fieldFuncLayer) apply(r *run) []error {
 	var errs []error
 	for _, f := range r.tbl.fields {
 		if f.fileOnly {
