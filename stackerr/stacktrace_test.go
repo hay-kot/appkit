@@ -1,4 +1,4 @@
-package errtrace
+package stackerr
 
 import (
 	"errors"
@@ -15,7 +15,7 @@ func currentFileAbsolutePath() string {
 
 func TestMarshalStack(t *testing.T) {
 	filepath := currentFileAbsolutePath()
-	funcname := "github.com/hay-kot/appkit/errtrace.TestMarshalStack.func"
+	funcname := "github.com/hay-kot/appkit/stackerr.TestMarshalStack.func"
 
 	tests := []struct {
 		name  string

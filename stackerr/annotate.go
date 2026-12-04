@@ -1,4 +1,4 @@
-package errtrace
+package stackerr
 
 import (
 	"errors"

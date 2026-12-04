@@ -126,63 +126,6 @@ Example:
 
 ---
 
-## Package: errtrace
-
-Import: github.com/hay-kot/appkit/errtrace
-
-Error wrapping that records the caller's file, line, and function. Traceable
-errors implement Error and Unwrap, so errors.Is and errors.As work as usual.
-Error() returns only the message; use TraceString or MarshalStack to see
-locations.
-
-### Creating and wrapping
-
-    func New(msg string, args ...any) error                // like fmt.Errorf, with caller location
-    func Wrap(err error) error                             // nil if err is nil; message is err.Error()
-    func Wrapf(err error, msg string, args ...any) error   // nil if err is nil
-    func IsTraceable(err error) bool
-
-    // Deprecated aliases kept for compatibility with httpkit/errtrace:
-    func Trace(msg string, args ...any) error              // use New
-    func TraceWrap(err error, msg string, args ...any) error // use Wrapf
-
-### Annotate (plain errors with a location prefix)
-
-    func Annotate(s string) error                          // like errors.New
-    func Annotatef(s string, args ...any) error            // like fmt.Errorf; nil only if s == ""
-
-Returns a standard error whose message starts with "file:line Func: ".
-
-### Inspecting
-
-    func TraceString(err error) string                     // multi-line, ANSI-colored trace of the chain
-    func MarshalStack(err error) any                       // []frame{error, source, line, func}; for zerolog's ErrorStackMarshaler
-    func TraceData(err error) (*StackTraceData, error)     // first traceable error in the chain
-
-    type StackTraceData struct { Message, File, Function string; Line int; Cause error }
-    func (s *StackTraceData) Loc() string                  // "file:line function"
-
-TraceString and MarshalStack walk the whole error tree depth-first, including
-every error inside errors.Join and fmt.Errorf with more than one %w.
-
-### Path cleaning
-
-    var OverrideCleaner func(path string) string           // default: full path
-    func RelativeCleaner() func(path string) string        // strips the current working directory
-
-Example:
-
-    errtrace.OverrideCleaner = errtrace.RelativeCleaner()
-
-    if err := repo.Save(ctx, u); err != nil {
-        return errtrace.Wrapf(err, "save user %s", u.ID)
-    }
-
-    // zerolog integration
-    zerolog.ErrorStackMarshaler = errtrace.MarshalStack
-
----
-
 ## Package: httpclient
 
 Import: github.com/hay-kot/appkit/httpclient
@@ -430,3 +373,60 @@ Example (YAML/JSON config):
 
     cfg.DatabaseURL.Value() // returns the resolved environment variable
     fmt.Println(cfg.APIKey) // prints "[redacted]"
+
+---
+
+## Package: stackerr
+
+Import: github.com/hay-kot/appkit/stackerr
+
+Error wrapping that records the caller's file, line, and function. Traceable
+errors implement Error and Unwrap, so errors.Is and errors.As work as usual.
+Error() returns only the message; use TraceString or MarshalStack to see
+locations.
+
+### Creating and wrapping
+
+    func New(msg string, args ...any) error                // like fmt.Errorf, with caller location
+    func Wrap(err error) error                             // nil if err is nil; message is err.Error()
+    func Wrapf(err error, msg string, args ...any) error   // nil if err is nil
+    func IsTraceable(err error) bool
+
+    // Deprecated aliases kept for compatibility with httpkit/errtrace:
+    func Trace(msg string, args ...any) error              // use New
+    func TraceWrap(err error, msg string, args ...any) error // use Wrapf
+
+### Annotate (plain errors with a location prefix)
+
+    func Annotate(s string) error                          // like errors.New
+    func Annotatef(s string, args ...any) error            // like fmt.Errorf; nil only if s == ""
+
+Returns a standard error whose message starts with "file:line Func: ".
+
+### Inspecting
+
+    func TraceString(err error) string                     // multi-line, ANSI-colored trace of the chain
+    func MarshalStack(err error) any                       // []frame{error, source, line, func}; for zerolog's ErrorStackMarshaler
+    func TraceData(err error) (*StackTraceData, error)     // first traceable error in the chain
+
+    type StackTraceData struct { Message, File, Function string; Line int; Cause error }
+    func (s *StackTraceData) Loc() string                  // "file:line function"
+
+TraceString and MarshalStack walk the whole error tree depth-first, including
+every error inside errors.Join and fmt.Errorf with more than one %w.
+
+### Path cleaning
+
+    var OverrideCleaner func(path string) string           // default: full path
+    func RelativeCleaner() func(path string) string        // strips the current working directory
+
+Example:
+
+    stackerr.OverrideCleaner = stackerr.RelativeCleaner()
+
+    if err := repo.Save(ctx, u); err != nil {
+        return stackerr.Wrapf(err, "save user %s", u.ID)
+    }
+
+    // zerolog integration
+    zerolog.ErrorStackMarshaler = stackerr.MarshalStack

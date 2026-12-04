@@ -1,22 +1,22 @@
-package errtrace_test
+package stackerr_test
 
 import (
 	"errors"
 	"fmt"
 
-	"github.com/hay-kot/appkit/errtrace"
+	"github.com/hay-kot/appkit/stackerr"
 )
 
 func createUser() error {
 	err := errors.New("user with id 1 already exists")
-	return errtrace.Wrapf(err, "error writing to database")
+	return stackerr.Wrapf(err, "error writing to database")
 }
 
 func ExampleWrapf() {
-	err := errtrace.Wrapf(createUser(), "error creating user")
+	err := stackerr.Wrapf(createUser(), "error creating user")
 
 	fmt.Println(err)
-	fmt.Println(errtrace.IsTraceable(err))
+	fmt.Println(stackerr.IsTraceable(err))
 	// Output:
 	// error creating user
 	// true
@@ -27,11 +27,11 @@ func ExampleTraceString() {
 
 	// TraceString renders every traceable frame with its file, line, and
 	// function, using ANSI colors for terminal output.
-	fmt.Print(errtrace.TraceString(err))
+	fmt.Print(stackerr.TraceString(err))
 }
 
 func ExampleTraceData() {
-	data, err := errtrace.TraceData(createUser())
+	data, err := stackerr.TraceData(createUser())
 	if err != nil {
 		panic(err)
 	}
@@ -44,10 +44,10 @@ func ExampleTraceData() {
 }
 
 func ExampleAnnotatef() {
-	errtrace.OverrideCleaner = func(string) string { return "users.go" }
-	defer func() { errtrace.OverrideCleaner = nil }()
+	stackerr.OverrideCleaner = func(string) string { return "users.go" }
+	defer func() { stackerr.OverrideCleaner = nil }()
 
-	err := errtrace.Annotatef("create user: %w", errors.New("duplicate key"))
+	err := stackerr.Annotatef("create user: %w", errors.New("duplicate key"))
 	fmt.Println(err)
 	// Output:
 	// users.go:50 ExampleAnnotatef: create user: duplicate key

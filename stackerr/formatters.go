@@ -1,4 +1,4 @@
-package errtrace
+package stackerr
 
 import (
 	"os"
@@ -35,7 +35,7 @@ func cleanGoPath(path string) string {
 //
 // Example:
 //
-//	errtrace.OverrideCleaner = errtrace.RelativeCleaner()
+//	stackerr.OverrideCleaner = stackerr.RelativeCleaner()
 func RelativeCleaner() func(path string) string {
 	cwd, err := os.Getwd()
 	if err != nil {

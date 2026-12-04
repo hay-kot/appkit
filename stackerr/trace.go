@@ -1,5 +1,5 @@
-// Package errtrace provides a simple way to annotate errors with the stack trace of the caller.
-package errtrace
+// Package stackerr provides a simple way to annotate errors with the stack trace of the caller.
+package stackerr
 
 import (
 	"errors"
@@ -66,7 +66,7 @@ func Wrap(err error) error {
 //	func doSomething(v string) error {
 //	  err := doSomethingElse()
 //	  if err != nil {
-//	    return errtrace.Wrapf(err, "failed to do something with %s", v)
+//	    return stackerr.Wrapf(err, "failed to do something with %s", v)
 //	  }
 //
 //	  return nil
