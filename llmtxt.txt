@@ -168,8 +168,11 @@ application/json. A non-2xx response gives *StatusError, passed through the
 WithErrorFunc function (nil result keeps the StatusError). A body over the
 limit gives *BodyTooLargeError. 204 or Out = NoContent skips decoding.
 Transport errors keep *url.Error with the URL redacted (also from Do and
-the verb methods). Absolute URLs
-(http://, https://) bypass the base URL.
+the verb methods). In GetJSON and SendJSON, any other error from the chain,
+such as one a middleware returns, is wrapped as
+"httpclient: METHOD URL: err" with the URL redacted; errors.Is and errors.As
+still see it. Do and the verb methods return such errors as is. Absolute
+URLs (http://, https://) bypass the base URL.
 
 ### Errors
 

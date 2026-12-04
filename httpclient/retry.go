@@ -88,10 +88,9 @@ func RetryMaxWait(d time.Duration) RetryOption {
 // of the backoff (see [RetryMaxWait]).
 //
 // Retry drains and closes each response it discards. Use [RetryOnRetry] to
-// log retries. When the attempts run
-// out, it returns the last response or error as is, so status checks stay in
-// one place. When the request context ends during a wait, it returns the
-// context error.
+// log retries. When the attempts run out, it returns the last response or
+// error as is, so status checks stay in one place. When the request context
+// ends during a wait, it returns the context error.
 func Retry(opts ...RetryOption) Middleware {
 	cfg := retryConfig{
 		attempts: 3,
