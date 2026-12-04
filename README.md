@@ -19,7 +19,7 @@ go get github.com/hay-kot/appkit
 | [`concurrency`](./concurrency/README.md) | `github.com/hay-kot/appkit/concurrency` | Bounded-parallel work execution with first-error-wins semantics     |
 | [`confkit`](./confkit/README.md)         | `github.com/hay-kot/appkit/confkit`     | Layered config loader for structs: defaults, files, env, and flags  |
 | [`dockertest`](./dockertest/README.md)   | `github.com/hay-kot/appkit/dockertest`  | Zero-dependency Docker container harness for Go tests               |
-| [`httpclient`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient)   | `github.com/hay-kot/appkit/httpclient`  | Context-first HTTP client with composable middleware                |
+| [`httpclient`](./httpclient/README.md)   | `github.com/hay-kot/appkit/httpclient`  | Context-first HTTP client with composable middleware                |
 | [`mapx`](./mapx/README.md)               | `github.com/hay-kot/appkit/mapx`        | Generic mapping helpers for type conversion                         |
 | [`plugs`](./plugs/README.md)             | `github.com/hay-kot/appkit/plugs`       | Service lifecycle manager with graceful shutdown                    |
 | [`retry`](./retry/README.md)             | `github.com/hay-kot/appkit/retry`       | Context-aware retry with exponential, constant, or jittered backoff |

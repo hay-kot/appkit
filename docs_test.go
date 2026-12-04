@@ -16,12 +16,6 @@ import (
 // from go doc, so a package without a README, or an export missing from it,
 // is effectively undiscoverable.
 
-// docsExempt lists packages that have no README yet, with the reason. The
-// check fails once the README exists, so the entry gets removed.
-var docsExempt = map[string]string{
-	"httpclient": "PR #6 rewrites the package and adds its README and examples (approval #70)",
-}
-
 // interfaceMethods are methods that satisfy standard interfaces. A README
 // does not need to name them.
 var interfaceMethods = []string{
@@ -43,12 +37,6 @@ func TestPackageDocs(t *testing.T) {
 			}
 
 			readme, err := os.ReadFile(filepath.Join(pkg, "README.md"))
-			if reason, ok := docsExempt[pkg]; ok {
-				if err == nil {
-					t.Errorf("%s/README.md exists: remove %s from docsExempt (%s)", pkg, pkg, reason)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("%s has no README.md: %v", pkg, err)
 			}

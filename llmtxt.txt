@@ -46,61 +46,10 @@ Zero-dependency Docker container harness for Go tests. Shells out to the docker 
 
 Import: github.com/hay-kot/appkit/httpclient
 
-Context-first HTTP client with composable middleware. Wraps net/http.Client
-to reduce per-call boilerplate (base URL joining, auth headers, JSON body
-handling) without hiding net/http semantics.
+Context-first HTTP client over net/http.Client: base URL joining, composable middleware for auth and headers, and JSON decoding with a StatusError for non-2xx.
 
-### Client
-
-    func New(httpClient *http.Client, baseURL string, mws ...Middleware) *Client
-    func (c *Client) Do(req *http.Request, mws ...Middleware) (*http.Response, error)
-    func (c *Client) Get(ctx context.Context, path string, mws ...Middleware) (*http.Response, error)
-    func (c *Client) Post(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
-    func (c *Client) Put(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
-    func (c *Client) Patch(ctx context.Context, path string, body io.Reader, mws ...Middleware) (*http.Response, error)
-    func (c *Client) Delete(ctx context.Context, path string, mws ...Middleware) (*http.Response, error)
-
-### Middleware
-
-    type Doer interface {
-        Do(req *http.Request) (*http.Response, error)
-    }
-    type Middleware func(Doer) Doer
-    type DoerFunc func(*http.Request) (*http.Response, error)
-
-    func BearerAuth(token func() string) Middleware
-    func JSONContent() Middleware
-    func Header(key, value string) Middleware
-
-Middlewares run outer-first: per-call middleware, then client middleware.
-BearerAuth, JSONContent, and Header set a header only when the request does
-not have it yet, so the value closest to the caller wins: the request's own
-header, then per-call middleware, then client middleware.
-
-### Helpers
-
-    func DecodeJSON[T any](r *http.Response) (T, error)  // non-2xx: zero T and *StatusError
-    type StatusError struct { StatusCode int; Status string; Body []byte } // Body: first 4 KiB
-    func JSONBody(v any) *bytes.Reader
-
-Example:
-
-    client := httpclient.New(http.DefaultClient, "https://api.example.com",
-        httpclient.BearerAuth(func() string { return os.Getenv("API_TOKEN") }),
-        httpclient.JSONContent(),
-    )
-
-    resp, err := client.Post(ctx, "/items", httpclient.JSONBody(item))
-    if err != nil {
-        return err
-    }
-    result, err := httpclient.DecodeJSON[Item](resp)
-    var se *httpclient.StatusError
-    if errors.As(err, &se) && se.StatusCode == http.StatusConflict {
-        // se.Body holds the API's error payload
-    }
-
-This section is the guide until PR #6 adds httpclient/README.md.
+- Guide: httpclient/README.md
+- Examples: httpclient/example_test.go
 
 ## mapx
 
