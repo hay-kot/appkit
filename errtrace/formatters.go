@@ -2,6 +2,7 @@ package errtrace
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -37,11 +38,14 @@ func RelativeCleaner() func(path string) string {
 		return func(path string) string { return path }
 	}
 
+	// runtime.Caller reports paths with '/' on every OS, so convert before
+	// comparing with the OS-native cwd and convert the result back.
 	return func(path string) string {
-		if strings.HasPrefix(path, cwd) {
-			return path[len(cwd)+1:]
+		rel, err := filepath.Rel(cwd, filepath.FromSlash(path))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return path
 		}
-		return path
+		return filepath.ToSlash(rel)
 	}
 }
 
