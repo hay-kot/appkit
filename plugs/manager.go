@@ -84,16 +84,28 @@ func (m *Manager) Start(ctx context.Context) error {
 	defer cancel()
 
 	var (
-		errsMu sync.Mutex
-		errs   []error
+		errsMu    sync.Mutex
+		errs      []error
+		collected bool
 	)
 	addErr := func(err error) {
 		if err == nil || errors.Is(err, context.Canceled) {
 			return
 		}
 		errsMu.Lock()
+		defer errsMu.Unlock()
+		// A plugin that outlives the shutdown timeout can fail after Start
+		// has built its result; that error has no caller left to receive it.
+		if collected {
+			return
+		}
 		errs = append(errs, err)
-		errsMu.Unlock()
+	}
+	collectErrs := func() []error {
+		errsMu.Lock()
+		defer errsMu.Unlock()
+		collected = true
+		return errs
 	}
 
 	plugins := m.snapshotPlugins()
@@ -138,10 +150,11 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 	}
 
-	if len(errs) == 0 {
+	result := collectErrs()
+	if len(result) == 0 {
 		return nil
 	}
-	return &PluginErrors{Errors: errs}
+	return &PluginErrors{Errors: result}
 }
 
 // claimStarted atomically marks the manager as running and arms a fresh

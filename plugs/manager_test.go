@@ -171,6 +171,36 @@ func TestManager_TimeoutWhenPluginDoesNotExit(t *testing.T) {
 	}
 }
 
+func TestManager_LateErrorAfterTimeoutDoesNotRace(t *testing.T) {
+	mgr := newTestManager(t, plugs.WithTimeout(5*time.Millisecond))
+
+	exited := make(chan struct{})
+	mgr.AddFunc("slow", func(ctx context.Context) error {
+		defer close(exited)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		return errors.New("late failure")
+	})
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		mgr.Shutdown()
+	}()
+
+	err := mgr.Start(context.Background())
+	<-exited
+	// The manager records the plugin error after the plugin returns, so give
+	// that write time to happen while the race detector still watches.
+	time.Sleep(10 * time.Millisecond)
+
+	var pe *plugs.PluginErrors
+	if !errors.As(err, &pe) {
+		t.Fatalf("want *PluginErrors, got %T: %v", err, err)
+	}
+	if len(pe.Errors) != 1 || !errors.Is(pe.Errors[0], context.DeadlineExceeded) {
+		t.Errorf("want only DeadlineExceeded, got %v", pe.Errors)
+	}
+}
+
 func TestManager_PluginErrorCausesShutdownAndIsAggregated(t *testing.T) {
 	mgr := newTestManager(t)
 
