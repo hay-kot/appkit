@@ -306,10 +306,10 @@ includes the time after a shutdown timeout until those plugins exit.
     func WithSignals(sigs ...os.Signal) Option    // default: SIGINT, SIGTERM
     func WithTimeout(d time.Duration) Option       // default: 5s; d <= 0 waits with no limit
     func WithLogger(l Logger) Option
-    func WithMaxAttempts(n int) Option             // default: 1 (no retries)
+    func WithMaxAttempts(n int) Option             // default: 1 (no retries); retry.Permanent(err) stops early
     func WithBackoff(fn BackoffFunc) Option
 
-    type BackoffFunc func(attempt int) time.Duration
+    type BackoffFunc = retry.Backoff               // retry.Exponential, Constant, Jitter all work
     func DefaultBackoff(attempt int) time.Duration // exponential: 100ms..5s
 
 ### Error Types
