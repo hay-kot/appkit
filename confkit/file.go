@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 )
 
@@ -69,8 +70,28 @@ func Strict() FileOption {
 	return FileOption{apply: func(l *fileLayer) { l.strict = true }}
 }
 
+// KeyTag makes the file keys of this layer follow the struct tag name, such
+// as "yaml", so structs that already carry yaml or toml tags need no conf
+// tags. For a field with that tag:
+//
+//   - `yaml:"mode"` gives the file-key segment "mode".
+//   - `yaml:"-"` gives the field, and every field below it, no file key.
+//   - `yaml:",inline"` on a struct field adds no segment, so its fields sit at
+//     the parent's level. On other fields it is an error.
+//   - An empty name, as in `yaml:",omitempty"`, keeps the derived segment.
+//     Other tag options are ignored.
+//
+// A name in the conf tag wins over the key tag. Fields without the tag keep
+// the derived key. Embedded structs stay flattened. The rules also apply to
+// structs inside lists and maps. KeyTag changes only how this layer reads
+// files: env names, flags, [Field.Key] and [WithMap] keys still derive from
+// the field path and the conf tag.
+func KeyTag(name string) FileOption {
+	return FileOption{apply: func(l *fileLayer) { l.keyTag = name }}
+}
+
 // WithFile loads a config file. See [Format], [PathFlag], [Resolve],
-// [Merge], [FileRequired] and [Strict].
+// [Merge], [FileRequired], [Strict] and [KeyTag].
 func WithFile(opts ...FileOption) Option {
 	return optionFunc(func(s *settings) error {
 		l := &fileLayer{}
@@ -91,6 +112,18 @@ type fileLayer struct {
 	merge    bool
 	required bool
 	strict   bool
+	keyTag   string
+	tbl      *table // file-key table: the loader's table, or the KeyTag one
+}
+
+func (l *fileLayer) bindTable(t reflect.Type, tbl *table) error {
+	if l.keyTag == "" {
+		l.tbl = tbl
+		return nil
+	}
+	var err error
+	l.tbl, err = tableFor(t, l.keyTag)
+	return err
 }
 
 func (*fileLayer) sourceName() string { return "config file" }
@@ -171,7 +204,7 @@ func (l *fileLayer) apply(r *run) []error {
 			errs = append(errs, err)
 			continue
 		}
-		errs = append(errs, assignTree(r.root, r.tbl, "", tree, "file "+p, l.strict)...)
+		errs = append(errs, assignTree(r.root, l.tbl, "", tree, "file "+p, decodeCtx{strict: l.strict, keyTag: l.keyTag})...)
 	}
 	return errs
 }

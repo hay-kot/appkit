@@ -244,7 +244,7 @@ func (mapLayer) collect(*run) error   { return nil }
 
 func (l mapLayer) apply(r *run) []error {
 	tree, _ := normalize(l.m).(map[string]any)
-	return assignTree(r.root, r.tbl, "", tree, "map "+l.name, true)
+	return assignTree(r.root, r.tbl, "", tree, "map "+l.name, decodeCtx{strict: true})
 }
 
 // WithFieldFunc calls fn once for every field that has a string form, such as

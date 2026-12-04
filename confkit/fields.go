@@ -80,28 +80,43 @@ type table struct {
 	branches map[string]bool
 }
 
-var tableCache sync.Map // reflect.Type -> tableResult
+var tableCache sync.Map // tableID -> tableResult
+
+// tableID names one table: the struct type plus the struct tag that file
+// keys come from, empty for the derived keys.
+type tableID struct {
+	typ    reflect.Type
+	keyTag string
+}
 
 type tableResult struct {
 	tbl *table
 	err error
 }
 
-func tableFor(t reflect.Type) (*table, error) {
-	if c, ok := tableCache.Load(t); ok {
+// tableFor returns the field table of t. With a keyTag, file keys come from
+// that struct tag where a field has one; the table then serves only file
+// decoding, and it checks only file keys for collisions.
+func tableFor(t reflect.Type, keyTag string) (*table, error) {
+	id := tableID{t, keyTag}
+	if c, ok := tableCache.Load(id); ok {
 		r := c.(tableResult)
 		return r.tbl, r.err
 	}
-	tbl, err := buildTable(t)
-	tableCache.Store(t, tableResult{tbl, err})
+	tbl, err := buildTable(t, keyTag)
+	tableCache.Store(id, tableResult{tbl, err})
 	return tbl, err
 }
 
-func buildTable(t reflect.Type) (*table, error) {
+func buildTable(t reflect.Type, keyTag string) (*table, error) {
 	if t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("confkit: config type must be a struct, got %s", t)
 	}
-	b := &builder{tbl: &table{byKey: map[string]*field{}, branches: map[string]bool{}}, seen: map[reflect.Type]bool{}}
+	b := &builder{
+		tbl:    &table{byKey: map[string]*field{}, branches: map[string]bool{}},
+		seen:   map[reflect.Type]bool{},
+		keyTag: keyTag,
+	}
 	b.walk(t, walkState{})
 	b.checkCollisions()
 	return b.tbl, errors.Join(b.errs...)
@@ -113,14 +128,16 @@ type walkState struct {
 	keys    []string
 	envs    []string
 	flags   []string
+	keyOff  bool
 	envOff  bool
 	flagOff bool
 }
 
 type builder struct {
-	tbl  *table
-	errs []error
-	seen map[reflect.Type]bool
+	tbl    *table
+	errs   []error
+	seen   map[reflect.Type]bool
+	keyTag string
 }
 
 type tags struct {
@@ -137,9 +154,14 @@ type tags struct {
 	sep      string
 	skip     bool
 	optError error
+
+	// From the KeyTag struct tag, such as yaml:"name,inline".
+	keyName string
+	keyOff  bool
+	inline  bool
 }
 
-func parseTags(sf reflect.StructField) tags {
+func parseTags(sf reflect.StructField, keyTag string) tags {
 	var tg tags
 	conf, _ := sf.Tag.Lookup("conf")
 	name, opts, _ := strings.Cut(conf, ",")
@@ -166,7 +188,34 @@ func parseTags(sf reflect.StructField) tags {
 	if tg.sep == "" {
 		tg.sep = ","
 	}
+	if keyTag != "" && tg.name == "" {
+		parseKeyTag(&tg, sf, keyTag)
+	}
 	return tg
+}
+
+// parseKeyTag reads the file-key name and the inline option from the tag
+// named keyTag. Other options, such as omitempty, do not matter to reading.
+func parseKeyTag(tg *tags, sf reflect.StructField, keyTag string) {
+	val, ok := sf.Tag.Lookup(keyTag)
+	if !ok {
+		return
+	}
+	name, opts, _ := strings.Cut(val, ",")
+	if name == "-" && opts == "" {
+		tg.keyOff = true
+		return
+	}
+	if strings.Contains(name, ".") {
+		tg.optError = errors.Join(tg.optError, fmt.Errorf("%s tag name %q contains a dot, which confkit uses to join file keys", keyTag, name))
+		return
+	}
+	tg.keyName = name
+	for opt := range strings.SplitSeq(opts, ",") {
+		if strings.TrimSpace(opt) == "inline" {
+			tg.inline = true
+		}
+	}
 }
 
 func (b *builder) walk(t reflect.Type, st walkState) {
@@ -182,7 +231,7 @@ func (b *builder) walk(t reflect.Type, st walkState) {
 		if !sf.IsExported() {
 			continue
 		}
-		tg := parseTags(sf)
+		tg := parseTags(sf, b.keyTag)
 		if tg.skip {
 			continue
 		}
@@ -198,19 +247,44 @@ func (b *builder) walk(t reflect.Type, st walkState) {
 		switch k := classify(sf.Type); k {
 		case kindBranch:
 			elem := derefStruct(sf.Type)
+			if sf.Anonymous && tg.keyOff {
+				next.keys, next.keyOff = nil, true
+			}
 			if !sf.Anonymous {
 				words := fieldWords(sf.Name, tg.name)
-				next.keys = append(clone(st.keys), strings.ToLower(strings.Join(words, "_")))
+				next.keys, next.keyOff = keySegment(st, tg, words)
 				next.envs, next.envOff = branchSegment(st.envs, st.envOff, tg.env, tg.hasEnv, strings.ToUpper(strings.Join(words, "_")))
 				next.flags, next.flagOff = branchSegment(st.flags, st.flagOff, tg.flag, tg.hasFlag, strings.ToLower(strings.Join(words, "-")))
-				b.tbl.branches[strings.Join(next.keys, ".")] = true
+				if !next.keyOff && len(next.keys) > len(st.keys) {
+					b.tbl.branches[strings.Join(next.keys, ".")] = true
+				}
 			}
 			b.walk(elem, next)
 		case kindInvalid:
 			b.errs = append(b.errs, fmt.Errorf("confkit: %s: unsupported type %s (tag it conf:\"-\" to skip it)", strings.Join(goPath, "."), sf.Type))
 		default:
+			if tg.inline {
+				b.errs = append(b.errs, fmt.Errorf("confkit: %s: %s tag option inline is only supported on struct fields", strings.Join(goPath, "."), b.keyTag))
+				continue
+			}
 			b.addLeaf(sf, tg, next, k)
 		}
+	}
+}
+
+// keySegment returns the file-key path for a field. off reports that the
+// field, and everything below it, has no file key. tg holds KeyTag values
+// only when the field has no conf name, so the conf name wins.
+func keySegment(st walkState, tg tags, words []string) (keys []string, off bool) {
+	switch {
+	case st.keyOff || tg.keyOff:
+		return nil, true
+	case tg.inline:
+		return clone(st.keys), false
+	case tg.keyName != "":
+		return append(clone(st.keys), tg.keyName), false
+	default:
+		return append(clone(st.keys), strings.ToLower(strings.Join(words, "_"))), false
 	}
 }
 
@@ -227,12 +301,16 @@ func branchSegment(parts []string, off bool, tag string, hasTag bool, derived st
 
 func (b *builder) addLeaf(sf reflect.StructField, tg tags, st walkState, k kind) {
 	words := fieldWords(sf.Name, tg.name)
-	keys := append(clone(st.keys), strings.ToLower(strings.Join(words, "_")))
+	keys, keyOff := keySegment(st, tg, words)
+	key := ""
+	if !keyOff {
+		key = strings.Join(keys, ".")
+	}
 	f := &field{
 		path:     strings.Join(st.path, "."),
 		index:    st.index,
 		typ:      sf.Type,
-		key:      strings.Join(keys, "."),
+		key:      key,
 		short:    tg.short,
 		help:     tg.help,
 		def:      tg.def,
@@ -296,9 +374,14 @@ func (b *builder) checkCollisions() {
 	flags := map[string]string{"h": "-h", "help": "-help"}
 	envs := map[string]string{}
 	for _, f := range b.tbl.fields {
-		b.claim(keys, f.key, f.path, "file key")
-		if b.tbl.branches[f.key] {
-			b.errs = append(b.errs, fmt.Errorf("confkit: %s: file key %q is also a section", f.path, f.key))
+		if f.key != "" {
+			b.claim(keys, f.key, f.path, "file key")
+			if b.tbl.branches[f.key] {
+				b.errs = append(b.errs, fmt.Errorf("confkit: %s: file key %q is also a section", f.path, f.key))
+			}
+		}
+		if b.keyTag != "" {
+			continue
 		}
 		if f.flag != "" {
 			b.claim(flags, f.flag, f.path, "flag")
@@ -311,7 +394,9 @@ func (b *builder) checkCollisions() {
 		}
 	}
 	for _, f := range b.tbl.fields {
-		b.tbl.byKey[f.key] = f
+		if f.key != "" {
+			b.tbl.byKey[f.key] = f
+		}
 	}
 }
 
@@ -398,7 +483,7 @@ func decodable(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		for i := range t.NumField() {
 			sf := t.Field(i)
-			if sf.IsExported() && parseTags(sf).name != "-" && !decodable(sf.Type, seen) {
+			if sf.IsExported() && parseTags(sf, "").name != "-" && !decodable(sf.Type, seen) {
 				return false
 			}
 		}

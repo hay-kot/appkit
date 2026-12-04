@@ -83,11 +83,12 @@ func New[T any](opts ...Option) *Loader[T] {
 			errs = append(errs, o.apply(&l.s))
 		}
 	}
-	tbl, err := tableFor(reflect.TypeFor[T]())
+	t := reflect.TypeFor[T]()
+	tbl, err := tableFor(t, "")
 	errs = append(errs, err)
 	if tbl != nil {
 		l.tbl = tbl
-		errs = append(errs, l.s.check(tbl))
+		errs = append(errs, l.s.check(t, tbl))
 	}
 	l.err = errors.Join(errs...)
 	return l
@@ -127,7 +128,7 @@ func Load[T any](opts ...Option) (T, error) {
 	return New[T](opts...).Load()
 }
 
-func (s *settings) check(tbl *table) error {
+func (s *settings) check(t reflect.Type, tbl *table) error {
 	var errs []error
 	var args, pathFiles int
 	var argsL *argsLayer
@@ -142,6 +143,7 @@ func (s *settings) check(tbl *table) error {
 			args++
 			argsL = ly
 		case *fileLayer:
+			errs = append(errs, ly.bindTable(t, tbl))
 			if ly.pathFlag != "" {
 				pathFiles++
 				pathFlags = append(pathFlags, ly.pathFlag)

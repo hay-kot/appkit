@@ -51,6 +51,14 @@
 // set. [Resolve] lists candidate files, [Merge] loads all of them in order,
 // and [Strict] turns unknown keys into errors.
 //
+// Format functions never see the struct, so yaml or toml struct tags do not
+// apply by themselves. [KeyTag] makes a file layer take its keys from such a
+// tag: with KeyTag("yaml"), a field tagged yaml:"mode" reads the key mode,
+// yaml:"-" has no file key and yaml:",inline" adds no segment. A conf name
+// wins over the key tag, and env and flag names do not change:
+//
+//	confkit.WithFile(confkit.Format(yaml.Unmarshal, ".yaml"), confkit.KeyTag("yaml"))
+//
 // # Validation
 //
 // confkit reports values that do not parse, unknown flags and missing

@@ -101,6 +101,16 @@ it sets. There is no built-in order.
     func Merge() FileOption                      // load all candidates, later wins
     func FileRequired() FileOption               // error when no file found
     func Strict() FileOption                     // unknown keys error (default: ignored)
+    func KeyTag(name string) FileOption          // file keys follow a struct tag, e.g. "yaml"
+
+KeyTag("yaml") reads file keys from existing yaml tags. Format functions
+decode into a map, so without it yaml/toml tags are ignored.
+- yaml:"mode"        file-key segment "mode"
+- yaml:"-"           no file key for the field or anything below it
+- yaml:",inline"     struct field adds no segment (error on other fields)
+- yaml:",omitempty"  empty name keeps the derived segment
+- conf:"name" wins over the key tag. Env, flag, Field.Key and WithMap keys
+  still derive from the field path. Applies to structs in lists and maps too.
 
 ### Names
 

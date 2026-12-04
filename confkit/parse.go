@@ -146,6 +146,7 @@ func assignStrings(v reflect.Value, f *field, values []string) error {
 
 type decodeCtx struct {
 	strict bool
+	keyTag string // struct tag that names file keys of struct elements; see KeyTag
 	sep    string
 }
 
@@ -219,11 +220,11 @@ func setDecoded(v reflect.Value, raw any, dc decodeCtx) error {
 		if !ok {
 			return fmt.Errorf("expected a table, got %T", raw)
 		}
-		tbl, err := tableFor(v.Type())
+		tbl, err := tableFor(v.Type(), dc.keyTag)
 		if err != nil {
 			return err
 		}
-		return errors.Join(assignTree(v, tbl, "", m, "", dc.strict)...)
+		return errors.Join(assignTree(v, tbl, "", m, "", dc)...)
 	default:
 		return fmt.Errorf("cannot decode into %s", v.Type())
 	}
@@ -251,7 +252,7 @@ func scalarString(raw any) (string, error) {
 
 // assignTree assigns every key of m that names a field, recursing into
 // sections. Errors name the key and src.
-func assignTree(root reflect.Value, tbl *table, prefix string, m map[string]any, src string, strict bool) []error {
+func assignTree(root reflect.Value, tbl *table, prefix string, m map[string]any, src string, dc decodeCtx) []error {
 	var errs []error
 	for _, k := range slices.Sorted(maps.Keys(m)) {
 		val := m[k]
@@ -260,7 +261,9 @@ func assignTree(root reflect.Value, tbl *table, prefix string, m map[string]any,
 			full = prefix + "." + k
 		}
 		if f, ok := tbl.byKey[full]; ok {
-			if err := setDecoded(fieldValue(root, f.index), val, decodeCtx{strict: strict, sep: f.sep}); err != nil {
+			fdc := dc
+			fdc.sep = f.sep
+			if err := setDecoded(fieldValue(root, f.index), val, fdc); err != nil {
 				errs = append(errs, keyErr(full, src, err))
 			}
 			continue
@@ -269,13 +272,13 @@ func assignTree(root reflect.Value, tbl *table, prefix string, m map[string]any,
 			switch sub := val.(type) {
 			case nil:
 			case map[string]any:
-				errs = append(errs, assignTree(root, tbl, full, sub, src, strict)...)
+				errs = append(errs, assignTree(root, tbl, full, sub, src, dc)...)
 			default:
 				errs = append(errs, keyErr(full, src, fmt.Errorf("expected a table, got %T", val)))
 			}
 			continue
 		}
-		if strict {
+		if dc.strict {
 			errs = append(errs, keyErr(full, src, errors.New("unknown key")))
 		}
 	}
