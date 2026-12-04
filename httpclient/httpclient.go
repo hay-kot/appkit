@@ -5,9 +5,7 @@
 package httpclient
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,10 +31,12 @@ type Client struct {
 	base string
 	// query holds the base URL's query parameters, kept apart from base so
 	// that paths join onto the base path, not onto the query string.
-	query      url.Values
-	doer       Doer
-	httpClient *http.Client
-	mws        []Middleware
+	query       url.Values
+	doer        Doer
+	httpClient  *http.Client
+	mws         []Middleware
+	errorFunc   func(*StatusError) error
+	maxBodySize int64
 }
 
 // DefaultTimeout is the timeout of the *http.Client that [New] creates when
@@ -59,6 +59,21 @@ func WithMiddleware(mws ...Middleware) Option {
 	return func(c *Client) { c.mws = append(c.mws, mws...) }
 }
 
+// WithErrorFunc sets fn to turn the *[StatusError] of a non-2xx response
+// into an app error in [Client.GetJSON] and [Client.SendJSON]. Wrap se with
+// %w so that [IsStatus] still matches. When fn returns nil, the call
+// returns se.
+func WithErrorFunc(fn func(se *StatusError) error) Option {
+	return func(c *Client) { c.errorFunc = fn }
+}
+
+// WithMaxBodySize sets the largest success body that [Client.GetJSON] and
+// [Client.SendJSON] decode. A larger body gives a *[BodyTooLargeError]. A
+// zero or negative n removes the limit. The default is [DefaultMaxBodySize].
+func WithMaxBodySize(n int64) Option {
+	return func(c *Client) { c.maxBodySize = n }
+}
+
 // New returns a Client that joins baseURL with relative request paths.
 // Query parameters on baseURL are added to every relative request; a
 // parameter that the request path also sets keeps the path's value.
@@ -66,7 +81,7 @@ func WithMiddleware(mws ...Middleware) Option {
 // Without [WithHTTPClient], the Client owns an *http.Client with
 // [DefaultTimeout] and [http.DefaultTransport].
 func New(baseURL string, opts ...Option) *Client {
-	c := &Client{}
+	c := &Client{maxBodySize: DefaultMaxBodySize}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -210,33 +225,4 @@ func mergeQuery(rawURL string, base url.Values) string {
 // case-insensitive matching, since URL schemes are case-insensitive.
 func hasSchemePrefix(s, scheme string) bool {
 	return len(s) >= len(scheme) && strings.EqualFold(s[:len(scheme)], scheme)
-}
-
-// DecodeJSON decodes r.Body into a fresh T and closes the body. Use as:
-//
-//	resp, err := client.Get(ctx, "/users/1")
-//	if err != nil { return err }
-//	u, err := httpclient.DecodeJSON[User](resp)
-//
-// A response with a status outside 200-299 is not decoded: DecodeJSON returns
-// the zero T and a *[StatusError], as [CheckStatus] does.
-func DecodeJSON[T any](r *http.Response) (T, error) {
-	var out T
-	if !isSuccess(r.StatusCode) {
-		return out, newStatusError(r)
-	}
-	defer drainClose(r.Body)
-	err := json.NewDecoder(r.Body).Decode(&out)
-	return out, err
-}
-
-// JSONBody marshals v and returns a reader suitable for the body parameter of
-// Post/Put/Patch. Panics if v cannot be marshalled; marshal failures here
-// typically indicate a programming bug, not a runtime condition.
-func JSONBody(v any) *bytes.Reader {
-	data, err := json.Marshal(v)
-	if err != nil {
-		panic("httpclient: failed to marshal JSON body: " + err.Error())
-	}
-	return bytes.NewReader(data)
 }
