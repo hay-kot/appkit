@@ -137,11 +137,15 @@ func (m *Manager) Start(ctx context.Context) error {
 	case <-done:
 	case <-ctx.Done():
 		m.opts.log.Info("plugs: shutting down", "cause", context.Cause(ctx))
-		timer := time.NewTimer(m.opts.timeout)
-		defer timer.Stop()
+		var expired <-chan time.Time // nil blocks forever: no limit
+		if m.opts.timeout > 0 {
+			timer := time.NewTimer(m.opts.timeout)
+			defer timer.Stop()
+			expired = timer.C
+		}
 		select {
 		case <-done:
-		case <-timer.C:
+		case <-expired:
 			m.opts.log.Warn("plugs: timeout waiting for plugins to stop",
 				"timeout", m.opts.timeout,
 			)

@@ -287,7 +287,7 @@ is done are never retried. Filter sentinels such as http.ErrServerClosed.
 ### Options
 
     func WithSignals(sigs ...os.Signal) Option    // default: SIGINT, SIGTERM
-    func WithTimeout(d time.Duration) Option       // default: 5s
+    func WithTimeout(d time.Duration) Option       // default: 5s; d <= 0 waits with no limit
     func WithLogger(l Logger) Option
     func WithMaxAttempts(n int) Option             // default: 1 (no retries)
     func WithBackoff(fn BackoffFunc) Option

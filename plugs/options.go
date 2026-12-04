@@ -53,7 +53,8 @@ func WithSignals(sigs ...os.Signal) Option {
 
 // WithTimeout sets how long [Manager.Start] waits for plugins to exit after
 // shutdown is signalled. Defaults to 5s. Exceeding the timeout causes Start to
-// return with context.DeadlineExceeded aggregated into its error.
+// return with context.DeadlineExceeded aggregated into its error. A zero or
+// negative d waits with no limit.
 func WithTimeout(d time.Duration) Option {
 	return func(o *managerOpts) { o.timeout = d }
 }
