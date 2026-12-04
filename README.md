@@ -17,6 +17,7 @@ go get github.com/hay-kot/appkit
 | Package                                                                   | Import                                  | Description                                                         |
 | ------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
 | [`concurrency`](https://pkg.go.dev/github.com/hay-kot/appkit/concurrency) | `github.com/hay-kot/appkit/concurrency` | Bounded-parallel work execution with first-error-wins semantics     |
+| [`confkit`](https://pkg.go.dev/github.com/hay-kot/appkit/confkit)         | `github.com/hay-kot/appkit/confkit`     | Layered config loader for structs: defaults, files, env, and flags  |
 | [`dockertest`](https://pkg.go.dev/github.com/hay-kot/appkit/dockertest)   | `github.com/hay-kot/appkit/dockertest`  | Zero-dependency Docker container harness for Go tests               |
 | [`httpclient`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient)   | `github.com/hay-kot/appkit/httpclient`  | Context-first HTTP client with composable middleware                |
 | [`mapx`](https://pkg.go.dev/github.com/hay-kot/appkit/mapx)               | `github.com/hay-kot/appkit/mapx`        | Generic mapping helpers for type conversion                         |
@@ -34,6 +35,8 @@ To feed it directly into an agent's context from GitHub:
 ```bash
 curl -sL https://raw.githubusercontent.com/hay-kot/appkit/main/llmtxt.txt
 ```
+
+Some packages also have their own README with a full guide, next to compile-checked examples in `example_test.go`: [`confkit`](./confkit/README.md).
 
 Or reference it in a CLAUDE.md / system prompt:
 

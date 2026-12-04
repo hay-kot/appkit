@@ -1,0 +1,85 @@
+NAME:
+   tally-api - tally API server
+
+USAGE:
+   tally-api [options]
+
+CONFIG:
+   Sources, later wins: defaults < environment < config file < flags
+   File: -config or $TALLY_CONFIG_FILE
+   File keys are the flag names in snake_case, nested by section: -app-base-url is app.base_url
+
+OPTIONS:
+   -config string                          path to the config file [$TALLY_CONFIG_FILE]
+   -help, -h                               show help
+
+   app
+
+   -app-base-url string                    public URL of the web app (default: "http://localhost:3000") [$TALLY_BASE_URL]
+   -app-mode string                        development or production (default: "development") [$TALLY_ENV]
+   -app-worker-concurrency int             background job workers (default: 20) [$TALLY_WORKER_CONCURRENCY]
+   -app-disable-email-verification         skip email verification on sign-up [$TALLY_AUTH_DISABLE_EMAIL_VERIFICATION]
+
+   security
+
+   -security-jwt-secret secret             HMAC key for session tokens (default: [redacted]) [$TALLY_SECURITY_JWT_SECRET]
+   -security-encryption-key secret         encrypts SimpleFIN access URLs at rest [$TALLY_SECURITY_ENCRYPTION_KEY]
+
+   postgres
+
+   -postgres-database string               database name (default: "tally_dev") [$TALLY_POSTGRES_DATABASE]
+   -postgres-user string                   database user (default: "postgres") [$TALLY_POSTGRES_USER]
+   -postgres-password secret               database password (default: [redacted]) [$TALLY_POSTGRES_PASSWORD]
+   -postgres-host string                   database host (default: "127.0.0.1") [$TALLY_POSTGRES_HOST]
+   -postgres-port string                   database port (default: "6641") [$TALLY_POSTGRES_PORT]
+   -postgres-ssl-mode string               libpq sslmode (default: "disable") [$TALLY_POSTGRES_SSL_MODE]
+
+   web
+
+   -web-host string                        listen address (default: "0.0.0.0") [$TALLY_WEB_HOST]
+   -web-port string                        listen port (default: "6642") [$TALLY_WEB_PORT]
+   -web-allowed-origins string             CORS origins, comma-separated or repeated (default: "*") [$TALLY_WEB_ALLOWED_ORIGINS]
+   -web-idle-timeout int                   idle timeout in seconds (default: 30) [$TALLY_WEB_IDLE_TIMEOUT]
+   -web-read-timeout int                   read timeout in seconds (default: 10) [$TALLY_WEB_READ_TIMEOUT]
+   -web-write-timeout int                  write timeout in seconds (default: 20) [$TALLY_WEB_WRITE_TIMEOUT]
+
+   logs
+
+   -logs-level value                       zerolog level (default: "debug") [$TALLY_LOG_LEVEL]
+   -logs-format string                     console or json (default: "console") [$TALLY_LOG_FORMAT]
+
+   mailer
+
+   -mailer-host string                     SMTP host (default: "127.0.0.1") [$TALLY_MAILER_HOST]
+   -mailer-port int                        SMTP port (default: 1025) [$TALLY_MAILER_PORT]
+   -mailer-username string                 SMTP username [$TALLY_MAILER_USERNAME]
+   -mailer-password secret                 SMTP password [$TALLY_MAILER_PASSWORD]
+   -mailer-from string                     From address (default: "noreply@localhost") [$TALLY_MAILER_FROM]
+
+   otel (file: opentelemetry)
+
+   -otel-enable                            export traces and metrics [$TALLY_OTEL_ENABLE]
+   -otel-service-name string               (default: "tally-api") [$TALLY_OTEL_SERVICE_NAME]
+   -otel-service-namespace string          [$TALLY_OTEL_SERVICE_NAMESPACE]
+   -otel-environment string                (default: "development") [$TALLY_OTEL_ENVIRONMENT]
+   -otel-exporter-endpoint string          OTLP gRPC endpoint (default: "localhost:4317") [$TALLY_OTEL_EXPORTER_ENDPOINT, $OTEL_EXPORTER_OTLP_ENDPOINT]
+   -otel-exporter-insecure                 disable TLS to the exporter (default: true) [$TALLY_OTEL_EXPORTER_INSECURE]
+   -otel-sample-rate float                 0 to 1 (default: 1) [$TALLY_OTEL_SAMPLE_RATE]
+   -otel-batch-timeout duration            (default: 5s) [$TALLY_OTEL_BATCH_TIMEOUT]
+   -otel-enable-logs                       export logs too [$TALLY_OTEL_ENABLE_LOGS]
+
+   transfer-linker
+
+   -transfer-linker-date-window-days int   max days between the two sides of a transfer (default: 3) [$TALLY_TRANSFER_LINKER_DATE_WINDOW_DAYS]
+   -transfer-linker-amount-diff-cents int  max amount difference in cents, 0 is an exact match (default: 0) [$TALLY_TRANSFER_LINKER_AMOUNT_DIFF_CENTS]
+
+   oidc
+
+   -oidc-enabled                           enable OpenID Connect login [$TALLY_OIDC_ENABLED]
+   -oidc-issuer-url secret                 [$TALLY_OIDC_ISSUER_URL]
+   -oidc-client-id secret                  [$TALLY_OIDC_CLIENT_ID]
+   -oidc-client-secret secret              empty for public clients [$TALLY_OIDC_CLIENT_SECRET]
+   -oidc-redirect-url string               [$TALLY_OIDC_REDIRECT_URL]
+   -oidc-provider-name string              login button label (default: "SSO") [$TALLY_OIDC_PROVIDER_NAME]
+   -oidc-scopes string                     defaults to openid,email,profile when empty [$TALLY_OIDC_SCOPES]
+   -oidc-userinfo-claims                   merge claims from the UserInfo endpoint [$TALLY_OIDC_USERINFO_CLAIMS]
