@@ -124,7 +124,13 @@ func hasSchemePrefix(s, scheme string) bool {
 //	u, err := httpclient.DecodeJSON[User](resp)
 func DecodeJSON[T any](r *http.Response) (T, error) {
 	var out T
-	defer func() { _ = r.Body.Close() }()
+	defer func() {
+		// The transport reuses a connection only when the body reaches EOF
+		// before Close. The decoder stops after one value, so drain what is
+		// left (often a trailing newline), bounded so a large body is not read.
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4<<10))
+		_ = r.Body.Close()
+	}()
 	err := json.NewDecoder(r.Body).Decode(&out)
 	return out, err
 }

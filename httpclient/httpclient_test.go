@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hay-kot/appkit/httpclient"
 )
@@ -472,6 +474,35 @@ func TestDecodeJSON_ParsesBodyAndClosesIt(t *testing.T) {
 	}
 	if u.ID != 7 || u.Name != "alice" {
 		t.Errorf("unexpected: %+v", u)
+	}
+}
+
+func TestDecodeJSON_DrainsBodySoConnectionIsReused(t *testing.T) {
+	s := newEchoServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// The decoder returns after the first chunk; the delayed trailing
+		// newline stays unread unless DecodeJSON drains the body.
+		_, _ = w.Write([]byte(`{"a":1}`))
+		w.(http.Flusher).Flush()
+		time.Sleep(20 * time.Millisecond)
+		_, _ = w.Write([]byte("\n"))
+	})
+	c := httpclient.New(s.Client(), s.URL)
+
+	var reused []bool
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GotConn: func(i httptrace.GotConnInfo) { reused = append(reused, i.Reused) },
+	})
+	for range 2 {
+		resp, err := c.Get(ctx, "/") //nolint:bodyclose // DecodeJSON closes
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := httpclient.DecodeJSON[map[string]int](resp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(reused) != 2 || !reused[1] {
+		t.Errorf("second request did not reuse connection: %v", reused)
 	}
 }
 
