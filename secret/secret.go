@@ -1,6 +1,6 @@
-// Package secret provides [Secret], a string type that resolves secret
-// values from environment variables, files, or any caller-registered source
-// during unmarshaling.
+// Package secret provides [Secret], a type that holds a secret string and
+// resolves it from environment variables, files, or any caller-registered
+// source during unmarshaling.
 package secret
 
 import (
@@ -13,7 +13,7 @@ import (
 
 const redacted = "[redacted]"
 
-// Secret is a string type that resolves secret values at unmarshal time.
+// Secret holds a secret string that it resolves at unmarshal time.
 // Values with a known prefix (e.g. "env:<VAR>", "file:<path>") are resolved
 // via the matching [Resolver]; values with an unknown prefix or no prefix are
 // used as literals, so connection strings like "postgres://user:pw@host/db"
@@ -25,10 +25,28 @@ const redacted = "[redacted]"
 //
 // Built-in prefixes are "env" and "file"; additional sources can be added via
 // [Register].
-type Secret string
+//
+// The zero Secret is valid and holds "". Use [New] to build one from a string.
+// Secrets cannot be compared with ==; compare their Values instead.
+type Secret struct {
+	// fmt cannot call String or Format on a Secret in an unexported field and
+	// prints its fields instead. A pointer prints as an address, so the value
+	// stays hidden. The zero-length func array makes == a compile error, since
+	// comparing the pointers would compare identity, not the secret.
+	_     [0]func()
+	value *string
+}
 
-// Value returns the resolved secret string.
-func (s Secret) Value() string { return string(s) }
+// New returns a Secret that holds value as-is, without prefix resolution.
+func New(value string) Secret { return Secret{value: &value} }
+
+// Value returns the resolved secret string. A zero Secret returns "".
+func (s Secret) Value() string {
+	if s.value == nil {
+		return ""
+	}
+	return *s.value
+}
 
 // String implements fmt.Stringer and always returns "[redacted]".
 func (s Secret) String() string { return redacted }
@@ -65,7 +83,7 @@ func (s *Secret) UnmarshalText(b []byte) error {
 	if err != nil {
 		return err
 	}
-	*s = Secret(val)
+	*s = New(val)
 	return nil
 }
 
@@ -85,7 +103,7 @@ func (s *Secret) UnmarshalJSON(b []byte) error {
 	if err != nil {
 		return err
 	}
-	*s = Secret(val)
+	*s = New(val)
 	return nil
 }
 

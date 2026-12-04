@@ -72,7 +72,7 @@ func TestSecret_FileMissingReturnsError(t *testing.T) {
 }
 
 func TestSecret_StringAlwaysRedacted(t *testing.T) {
-	s := secret.Secret("super-secret-value")
+	s := secret.New("super-secret-value")
 	if got := s.String(); got != "[redacted]" {
 		t.Errorf("want [redacted], got %q", got)
 	}
@@ -81,7 +81,7 @@ func TestSecret_StringAlwaysRedacted(t *testing.T) {
 func TestSecret_FmtVerbsRedact(t *testing.T) {
 	const raw = "super-secret-value"
 	hexRaw := fmt.Sprintf("%x", raw)
-	s := secret.Secret(raw)
+	s := secret.New(raw)
 	for _, verb := range []string{"%v", "%s", "%q", "%x", "%X", "%+v", "%#v", "%d", "%10.3s"} {
 		out := fmt.Sprintf(verb, s)
 		if strings.Contains(out, raw) || strings.Contains(strings.ToLower(out), hexRaw) {
@@ -108,10 +108,10 @@ func TestSecret_FmtContainersRedact(t *testing.T) {
 	const raw = "super-secret-value"
 	type config struct{ Key secret.Secret }
 	values := []any{
-		config{Key: raw},
-		&config{Key: raw},
-		[]secret.Secret{raw},
-		map[string]secret.Secret{"k": raw},
+		config{Key: secret.New(raw)},
+		&config{Key: secret.New(raw)},
+		[]secret.Secret{secret.New(raw)},
+		map[string]secret.Secret{"k": secret.New(raw)},
 	}
 	for _, v := range values {
 		for _, verb := range []string{"%v", "%+v", "%#v"} {
@@ -123,7 +123,7 @@ func TestSecret_FmtContainersRedact(t *testing.T) {
 }
 
 func TestSecret_MarshalTextRedacts(t *testing.T) {
-	s := secret.Secret("super-secret-value")
+	s := secret.New("super-secret-value")
 	b, err := s.MarshalText()
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestSecret_MarshalTextRedacts(t *testing.T) {
 }
 
 func TestSecret_MarshalJSONRedacts(t *testing.T) {
-	s := secret.Secret("super-secret-value")
+	s := secret.New("super-secret-value")
 	b, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)

@@ -338,13 +338,15 @@ Example:
 
 Import: github.com/hay-kot/appkit/secret
 
-String type that resolves secrets from environment variables, files, or
+Type that resolves secrets from environment variables, files, or
 caller-registered sources during unmarshaling. Safe for use in config
-structs — String() and MarshalText/JSON always return "[redacted]".
+structs — String() and MarshalText/JSON always return "[redacted]", and fmt
+prints no secret even from an unexported struct field.
 
 ### Secret
 
-    type Secret string
+    type Secret struct{ ... }                   // not comparable with ==; compare Value()
+    func New(value string) Secret               // holds value as-is, no prefix resolution
     func (s Secret) Value() string              // resolved value; a zero Secret returns ""
     func (s Secret) String() string             // always "[redacted]"
     func (s Secret) GoString() string           // always "[redacted]", so %#v is safe
