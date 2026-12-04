@@ -22,6 +22,7 @@ go get github.com/hay-kot/appkit
 | [`httpclient`](https://pkg.go.dev/github.com/hay-kot/appkit/httpclient)   | `github.com/hay-kot/appkit/httpclient`  | Context-first HTTP client with composable middleware                |
 | [`mapx`](https://pkg.go.dev/github.com/hay-kot/appkit/mapx)               | `github.com/hay-kot/appkit/mapx`        | Generic mapping helpers for type conversion                         |
 | [`plugs`](https://pkg.go.dev/github.com/hay-kot/appkit/plugs)             | `github.com/hay-kot/appkit/plugs`       | Service lifecycle manager with graceful shutdown                    |
+| [`retry`](https://pkg.go.dev/github.com/hay-kot/appkit/retry)             | `github.com/hay-kot/appkit/retry`       | Context-aware retry with exponential, constant, or jittered backoff |
 | [`secret`](https://pkg.go.dev/github.com/hay-kot/appkit/secret)           | `github.com/hay-kot/appkit/secret`      | Secret type that resolves from env, files, or custom sources        |
 
 ## LLM Context

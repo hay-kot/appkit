@@ -3,7 +3,7 @@
 > github.com/hay-kot/appkit
 
 Zero-dependency Go utility library providing reusable packages for building
-applications. All packages are independent and can be imported individually.
+applications. Each package can be imported on its own; plugs uses retry.
 
 Install: go get github.com/hay-kot/appkit
 
@@ -341,6 +341,48 @@ Example:
     if err := mgr.Start(ctx); err != nil {
         log.Fatal(err)
     }
+
+---
+
+## Package: retry
+
+Import: github.com/hay-kot/appkit/retry
+
+Calls a function until it succeeds, waiting between attempts. The wait ends
+early when ctx is done.
+
+### Do
+
+    func Do(ctx context.Context, fn func(ctx context.Context) error, opts ...Option) error
+    func WithAttempts(n int) Option        // total calls incl. the first; default 3; n <= 0 = no limit
+    func WithBackoff(b Backoff) Option     // default Exponential(100ms, 5s)
+    func WithOnRetry(fn func(attempt int, err error, wait time.Duration)) Option // attempt is 1-based
+    func Permanent(err error) error        // fn returns it (wrapped or not) to stop retrying
+
+Do calls fn at least once. It returns nil on success. Otherwise:
+- fn returned a Permanent error: that error, as fn returned it
+- fn failed after ctx was done: fn's error, unchanged, no retry
+- attempts ran out: the last error, unchanged
+- ctx done during a wait: an error wrapping both ctx.Err() and the last error
+
+### Backoff
+
+    type Backoff func(attempt int) time.Duration // attempt 0 = wait after the first failure
+    func Exponential(base, maxWait time.Duration) Backoff // base, 2*base, ... capped; maxWait <= 0 = no cap
+    func Constant(d time.Duration) Backoff
+    func Jitter(b Backoff) Backoff         // random wait in [d/2, d]
+
+Example:
+
+    err := retry.Do(ctx, func(ctx context.Context) error {
+        return db.PingContext(ctx)
+    },
+        retry.WithAttempts(5),
+        retry.WithBackoff(retry.Jitter(retry.Exponential(200*time.Millisecond, 5*time.Second))),
+        retry.WithOnRetry(func(attempt int, err error, wait time.Duration) {
+            log.Warn("db not ready", "attempt", attempt, "wait", wait, "err", err)
+        }),
+    )
 
 ---
 
