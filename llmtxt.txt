@@ -213,6 +213,11 @@ handling) without hiding net/http semantics.
     func JSONContent() Middleware
     func Header(key, value string) Middleware
 
+Middlewares run outer-first: per-call middleware, then client middleware.
+BearerAuth, JSONContent, and Header set a header only when the request does
+not have it yet, so the value closest to the caller wins: the request's own
+header, then per-call middleware, then client middleware.
+
 ### Helpers
 
     func DecodeJSON[T any](r *http.Response) (T, error)  // non-2xx: zero T and *StatusError

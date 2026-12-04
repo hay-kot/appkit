@@ -68,7 +68,9 @@ func splitBaseQuery(baseURL string) (string, url.Values) {
 // Do sends req through the client's middleware chain, wrapped on the outside
 // by any per-call middleware. Per-call middleware registered first runs
 // closest to the caller, and all per-call middleware run before the chain
-// configured on the client.
+// configured on the client. Because [Header], [BearerAuth], and [JSONContent]
+// set only missing headers, a header on req or from per-call middleware
+// takes precedence over the same header from client middleware.
 func (c *Client) Do(req *http.Request, mws ...Middleware) (*http.Response, error) {
 	return wrap(c.doer, mws).Do(req)
 }
