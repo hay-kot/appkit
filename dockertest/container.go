@@ -234,19 +234,22 @@ func (c *Container) Host() string {
 // This is useful in Docker-in-Docker (DinD) or containerized CI environments
 // where the host's loopback interface is unreachable. The returned IP can be
 // dialed directly using the container port (not the mapped host port).
+//
+// When the container is attached to more than one network, InternalIP returns
+// the first non-empty address, with networks ordered by name.
 func (c *Container) InternalIP(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(ctx, "docker", "inspect",
-		"-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+		"-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}\n{{end}}",
 		c.Name,
 	).Output()
 	if err != nil {
 		return "", fmt.Errorf("dockertest: docker inspect %s: %w", c.Name, err)
 	}
-	ip := strings.TrimSpace(string(out))
-	if ip == "" {
+	ips := strings.Fields(string(out))
+	if len(ips) == 0 {
 		return "", fmt.Errorf("dockertest: no internal IP for %s", c.Name)
 	}
-	return ip, nil
+	return ips[0], nil
 }
 
 // MappedPort returns the host port assigned to containerPort. containerPort

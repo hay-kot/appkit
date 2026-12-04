@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -443,6 +444,32 @@ func TestWaitForListeningPort_NotReadyWhenNothingListens(t *testing.T) {
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("error chain: got %v, want DeadlineExceeded", err)
+	}
+}
+
+func TestInternalIP_MultipleNetworks(t *testing.T) {
+	requireDocker(t)
+	t.Parallel()
+	ctx := testCtx(t)
+
+	c := dockertest.Start(t, dockertest.Options{Image: alpineImage, Cmd: sleepCmd})
+
+	network := "appkit-dockertest-net-" + randHex(t)
+	if out, err := exec.Command("docker", "network", "create", network).CombinedOutput(); err != nil {
+		t.Fatalf("network create: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", network).Run() })
+	if out, err := exec.Command("docker", "network", "connect", network, c.Name).CombinedOutput(); err != nil {
+		t.Fatalf("network connect: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "disconnect", "-f", network, c.Name).Run() })
+
+	ip, err := c.InternalIP(ctx)
+	if err != nil {
+		t.Fatalf("InternalIP: %v", err)
+	}
+	if net.ParseIP(ip) == nil {
+		t.Fatalf("InternalIP = %q, not a single valid IP", ip)
 	}
 }
 
