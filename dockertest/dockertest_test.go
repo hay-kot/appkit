@@ -423,6 +423,29 @@ func TestRun_NameConflictKeepsExistingContainer(t *testing.T) {
 	}
 }
 
+func TestWaitForListeningPort_NotReadyWhenNothingListens(t *testing.T) {
+	requireDocker(t)
+	t.Parallel()
+
+	// Port 9999 is published, but nothing listens on it inside the container.
+	// Docker's port proxy still accepts the TCP connection on the host side.
+	c := dockertest.Start(t, dockertest.Options{
+		Image: alpineImage,
+		Cmd:   sleepCmd,
+		Ports: []string{"9999"},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := dockertest.WaitForListeningPort("9999").WaitReady(ctx, c)
+	if err == nil {
+		t.Fatal("WaitForListeningPort reported ready though nothing listens")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error chain: got %v, want DeadlineExceeded", err)
+	}
+}
+
 // randHex returns a short random hex string for unique container names.
 func randHex(t *testing.T) string {
 	t.Helper()

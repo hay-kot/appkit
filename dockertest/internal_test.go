@@ -2,10 +2,14 @@ package dockertest
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeDocker puts a shell script named docker first on PATH. The script sees
@@ -69,5 +73,60 @@ func TestRun_FailedRunRemovesCreatedContainerByID(t *testing.T) {
 	}
 	if calls := readLog(t, logPath); !strings.Contains(calls, "rm -f abc123") {
 		t.Fatalf("expected rm -f abc123, calls:\n%s", calls)
+	}
+}
+
+// containerFor returns a Container whose "80/tcp" resolves to ln's port
+// without a docker call.
+func containerFor(t *testing.T, ln net.Listener) *Container {
+	t.Helper()
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Container{Name: "x", host: "127.0.0.1", ports: map[string]string{"80/tcp": port}}
+}
+
+// serve accepts connections on a loopback listener and hands each to handle.
+func serve(t *testing.T, handle func(net.Conn)) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go handle(conn)
+		}
+	}()
+	return ln
+}
+
+func TestListeningPortWait_AcceptThenCloseIsNotReady(t *testing.T) {
+	ln := serve(t, func(conn net.Conn) { _ = conn.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	err := WaitForListeningPort("80").WaitReady(ctx, containerFor(t, ln))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want DeadlineExceeded", err)
+	}
+}
+
+func TestListeningPortWait_SilentServerIsReady(t *testing.T) {
+	ln := serve(t, func(conn net.Conn) {
+		defer func() { _ = conn.Close() }()
+		_, _ = io.Copy(io.Discard, conn)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := WaitForListeningPort("80").WaitReady(ctx, containerFor(t, ln)); err != nil {
+		t.Fatalf("WaitReady: %v", err)
 	}
 }

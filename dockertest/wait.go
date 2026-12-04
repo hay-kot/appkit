@@ -28,7 +28,8 @@ func (f WaitFunc) WaitReady(ctx context.Context, c *Container) error {
 }
 
 // ListeningPortWait dials the container's mapped host port until a TCP
-// connection succeeds.
+// connection succeeds and the peer does not close it at once. A connection
+// that Docker's port proxy accepts and then drops does not count as ready.
 type ListeningPortWait struct {
 	// ContainerPort is the port inside the container, e.g. "5432/tcp".
 	ContainerPort string
@@ -67,8 +68,11 @@ func (w *ListeningPortWait) WaitReady(ctx context.Context, c *Container) error {
 			conn, derr := d.DialContext(dctx, "tcp", addr)
 			cancel()
 			if derr == nil {
+				derr = probeConn(ctx, conn)
 				_ = conn.Close()
-				return nil
+				if derr == nil {
+					return nil
+				}
 			}
 			lastErr = derr
 		} else {
@@ -80,6 +84,37 @@ func (w *ListeningPortWait) WaitReady(ctx context.Context, c *Container) error {
 		case <-time.After(poll):
 		}
 	}
+}
+
+// listenProbeWindow is how long probeConn waits for the peer to close a fresh
+// connection. Docker's port proxy closes within a few milliseconds when
+// nothing listens in the container; the margin covers loaded CI hosts.
+const listenProbeWindow = 250 * time.Millisecond
+
+// probeConn reports whether a real server holds the other end of conn.
+// Docker's port proxy accepts every connection on a published port, then
+// closes it when the container side refuses. So a successful dial alone
+// proves nothing. An immediate EOF or reset means no listener. Data or a read
+// timeout means a server answered or waits for the client to speak.
+func probeConn(ctx context.Context, conn net.Conn) error {
+	if err := conn.SetReadDeadline(time.Now().Add(listenProbeWindow)); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
+	defer stop()
+
+	_, err := conn.Read(make([]byte, 1))
+	if err == nil {
+		return nil
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return nil
+	}
+	return fmt.Errorf("connection closed before ready: %w", err)
 }
 
 // LogWait streams the container's logs and returns once Pattern matches
