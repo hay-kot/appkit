@@ -2,6 +2,7 @@ package dockertest
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -291,27 +292,25 @@ func (w *ExecWait) WaitReady(ctx context.Context, c *Container) error {
 		poll = 200 * time.Millisecond
 	}
 
-	var lastStderr []byte
+	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
-			if len(lastStderr) > 0 {
-				return fmt.Errorf("%w (last stderr: %s)", err, lastStderr)
-			}
-			return err
+			return joinCtxErr(err, lastErr)
 		}
 		res, err := c.Exec(ctx, w.Cmd...)
-		if err == nil && res.ExitCode == 0 {
+		switch {
+		case err == nil && res.ExitCode == 0:
 			return nil
-		}
-		if err == nil {
-			lastStderr = res.Stderr
+		case err == nil:
+			lastErr = fmt.Errorf("exit code %d: %s", res.ExitCode, bytes.TrimSpace(res.Stderr))
+		case ctx.Err() == nil:
+			// An Exec cut short by ctx says nothing new; keep the previous
+			// attempt's error, which explains why the wait did not succeed.
+			lastErr = err
 		}
 		select {
 		case <-ctx.Done():
-			if len(lastStderr) > 0 {
-				return fmt.Errorf("%w (last stderr: %s)", ctx.Err(), lastStderr)
-			}
-			return ctx.Err()
+			return joinCtxErr(ctx.Err(), lastErr)
 		case <-time.After(poll):
 		}
 	}

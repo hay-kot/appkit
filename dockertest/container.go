@@ -243,7 +243,7 @@ func (c *Container) InternalIP(ctx context.Context) (string, error) {
 		c.Name,
 	).Output()
 	if err != nil {
-		return "", fmt.Errorf("dockertest: docker inspect %s: %w", c.Name, err)
+		return "", fmt.Errorf("dockertest: docker inspect %s: %w", c.Name, withStderr(err))
 	}
 	ips := strings.Fields(string(out))
 	if len(ips) == 0 {
@@ -266,7 +266,7 @@ func (c *Container) MappedPort(ctx context.Context, containerPort string) (strin
 
 	out, err := exec.CommandContext(ctx, "docker", "port", c.Name, key).Output()
 	if err != nil {
-		return "", fmt.Errorf("dockertest: docker port %s %s: %w", c.Name, key, err)
+		return "", fmt.Errorf("dockertest: docker port %s %s: %w", c.Name, key, withStderr(err))
 	}
 
 	line, _, _ := strings.Cut(string(out), "\n")
@@ -376,6 +376,18 @@ func (c *Container) Terminate(ctx context.Context) error {
 		return fmt.Errorf("dockertest: docker rm: %w: %s", err, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+// withStderr appends the stderr that [exec.Cmd.Output] captured to err, since
+// the exit status alone does not say why docker failed.
+func withStderr(err error) error {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if msg := bytes.TrimSpace(ee.Stderr); len(msg) > 0 {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+	}
+	return err
 }
 
 func normalizePort(p string) string {

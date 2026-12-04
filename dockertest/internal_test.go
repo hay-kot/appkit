@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -168,6 +169,40 @@ func TestExec_CtxDoneReturnsError(t *testing.T) {
 	res, err := (&Container{Name: "x"}).Exec(ctx, "true")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Exec killed by ctx: err = %v, ExitCode = %d; want DeadlineExceeded", err, res.ExitCode)
+	}
+}
+
+const noSuchContainerScript = "echo 'Error: No such container: x' >&2; exit 1\n"
+
+func TestMappedPort_ErrorIncludesDockerStderr(t *testing.T) {
+	fakeDocker(t, noSuchContainerScript)
+
+	_, err := (&Container{Name: "x", ports: map[string]string{}}).MappedPort(context.Background(), "80")
+	if err == nil || !strings.Contains(err.Error(), "No such container: x") {
+		t.Fatalf("MappedPort error lost docker stderr: %v", err)
+	}
+}
+
+func TestInternalIP_ErrorIncludesDockerStderr(t *testing.T) {
+	fakeDocker(t, noSuchContainerScript)
+
+	_, err := (&Container{Name: "x"}).InternalIP(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "No such container: x") {
+		t.Fatalf("InternalIP error lost docker stderr: %v", err)
+	}
+}
+
+func TestExecWait_KeepsInvokeError(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	err := WaitForExec("true").WaitReady(ctx, &Container{Name: "x"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want DeadlineExceeded", err)
+	}
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("ExecWait error lost the invoke error: %v", err)
 	}
 }
 
