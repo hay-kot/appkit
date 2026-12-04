@@ -7,19 +7,19 @@ jobs:
   Go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install tools
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5.3.0
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          version: v2.15.0 # keep in step with mise.toml
           args: --timeout=6m
 
       - name: Build
         run: go build ./...
 
       - name: Test
-        run: go test ./... -race
+        run: go test -race -count=1 ./...
