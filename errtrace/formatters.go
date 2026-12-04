@@ -6,10 +6,14 @@ import (
 	"strings"
 )
 
-// OverrideCleaner is a function that can be set to override the default path cleaner
-// for the Annotate and Traceable function. The default cleaner removes the current
-// working directory from the file path. Use this to override that behavior, for
-// example to use the full file path.
+// OverrideCleaner is a function that can be set to rewrite the file paths recorded
+// by New, Wrapf, Annotate, and the other functions in this package. When it is nil,
+// the full file path is used. Set it to RelativeCleaner() to strip the current
+// working directory instead.
+//
+// Set OverrideCleaner once at program startup, before any goroutine creates errors.
+// It is read without synchronization, so writing it while errors are being created
+// is a data race.
 var OverrideCleaner func(path string) string
 
 func cleanGoPath(path string) string {
