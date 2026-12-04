@@ -307,8 +307,11 @@ type ExecResult struct {
 }
 
 // Exec runs cmd inside the container via docker exec. A non-zero exit code
-// is reported through the returned [ExecResult]; err is non-nil only when
-// docker itself failed to invoke the command.
+// is reported through the returned [ExecResult], including exit codes from
+// docker exec itself (e.g. when the container does not exist; the reason is
+// in Stderr). err is non-nil when the docker CLI could not be started or when
+// ctx is done before the command finishes; in the latter case err wraps
+// ctx.Err().
 func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error) {
 	args := append([]string{"exec", c.Name}, cmd...)
 	ecmd := exec.CommandContext(ctx, "docker", args...)
@@ -323,6 +326,9 @@ func (c *Container) Exec(ctx context.Context, cmd ...string) (ExecResult, error)
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			res.ExitCode = ee.ExitCode()
+			if cerr := ctx.Err(); cerr != nil {
+				return res, fmt.Errorf("dockertest: docker exec: %w", cerr)
+			}
 			return res, nil
 		}
 		return res, fmt.Errorf("dockertest: docker exec: %w", err)

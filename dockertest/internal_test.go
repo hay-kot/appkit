@@ -160,6 +160,17 @@ func TestLogWait_NoGoroutineLeakAfterMatch(t *testing.T) {
 	}
 }
 
+func TestExec_CtxDoneReturnsError(t *testing.T) {
+	fakeDocker(t, "exec sleep 5\n")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	res, err := (&Container{Name: "x"}).Exec(ctx, "true")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Exec killed by ctx: err = %v, ExitCode = %d; want DeadlineExceeded", err, res.ExitCode)
+	}
+}
+
 func TestEndpoint_IPv6BindHost(t *testing.T) {
 	c := &Container{Name: "x", host: "::1", ports: map[string]string{"80/tcp": "32768"}}
 	got, err := c.Endpoint(context.Background(), "80")
