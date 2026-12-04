@@ -59,6 +59,110 @@ Example:
 
 ---
 
+## Package: confkit
+
+Import: github.com/hay-kot/appkit/confkit
+
+Fills a config struct from a chain of layers: struct defaults, code, config
+files, environment variables, and command-line flags. Env names, flag names,
+and file keys derive from the field path, and help output comes from the same
+struct. Stdlib only; YAML/TOML work by passing their Unmarshal to Format.
+
+### Loader
+
+    func Load[T any](opts ...Option) (T, error)  // New[T](opts...).Load()
+    func New[T any](opts ...Option) *Loader[T]
+    func (l *Loader[T]) Load() (T, error)        // all value errors joined
+    func (l *Loader[T]) Usage(w io.Writer)
+    var ErrHelp                                  // returned after -h/-help printed usage
+
+### Layers
+
+Layers run in the order they are passed. A later layer wins for every value
+it sets. There is no built-in order.
+
+    func WithDefaults() Option                     // `default:"..."` tags
+    func WithFunc[T any](fn func(*T)) Option       // programmatic values
+    func WithFile(opts ...FileOption) Option
+    func WithEnv(prefix string, environ []string) Option
+    func WithArgs(args []string, opts ...ArgsOption) Option
+    func WithMap(name string, m map[string]any) Option   // file-shaped tree; unknown keys error
+    func WithLookup(name string, fn func(f Field) (string, bool)) Option
+    func WithDescription(text string) Option       // help NAME text, not a layer
+
+    func Rest(dst *[]string) ArgsOption            // keep positional args; else they error
+
+### File Options
+
+    var JSON = Format(json.Unmarshal, ".json")   // default format
+    func Format(unmarshal func([]byte, any) error, exts ...string) FileOption
+    func PathFlag(name string) FileOption        // -name and $PREFIX_NAME_FILE
+    func Resolve(fn func() ([]string, error)) FileOption  // candidates; missing skipped
+    func Merge() FileOption                      // load all candidates, later wins
+    func FileRequired() FileOption               // error when no file found
+    func Strict() FileOption                     // unknown keys error (default: ignored)
+
+### Names
+
+Field path Postgres.SSLMode with prefix APP gives:
+- env:  APP_POSTGRES_SSL_MODE
+- flag: -postgres-ssl-mode
+- file: postgres.ssl_mode (nested key ssl_mode under postgres)
+
+Words split on case changes and keep acronyms whole. Embedded structs add no
+segment.
+
+### Tags
+
+    conf:"name"      override the segment name for env, flag, and file; conf:"-" skips
+    conf:",secret"   redact in help and errors (implied for secret.Secret)
+    default:"..."    value for WithDefaults, parsed like env
+    help:"..."       help text
+    env:"NAME"       full env name without prefix; on a section, that segment only
+    env:"A,B,$C"     several names, first set wins; $ means no prefix
+    env:"-"          no env binding
+    flag:"name"      same rules as env; flag:"-" for none
+    short:"p"        one-letter flag alias
+    sep:";"          slice/map separator (default ",")
+
+### Value Rules
+
+- Strings parse via encoding.TextUnmarshaler, then time.ParseDuration, then strconv.
+- Slices split on sep; maps take key:value pairs; a repeated flag appends.
+- An empty env var counts as unset.
+- Slices and maps replace what earlier layers set.
+- Slices/maps of structs come only from files and WithMap.
+- confkit does not validate values; check the returned struct.
+
+Example:
+
+    type Config struct {
+        Postgres struct {
+            Host     string        `default:"localhost" help:"database host"`
+            Port     int           `default:"5432"`
+            Password secret.Secret `help:"database password"`
+        }
+        Timeout time.Duration `default:"5s"`
+        Origins []string
+    }
+
+    cfg, err := confkit.Load[Config](
+        confkit.WithDefaults(),
+        confkit.WithFile(confkit.Format(yaml.Unmarshal, ".yaml", ".yml"), confkit.PathFlag("config")),
+        confkit.WithEnv("APP", os.Environ()),
+        confkit.WithArgs(os.Args[1:]),
+    )
+    if errors.Is(err, confkit.ErrHelp) {
+        os.Exit(0)
+    }
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    // APP_POSTGRES_HOST=db -postgres-port 6432 -config app.yaml
+
+---
+
 ## Package: dockertest
 
 Import: github.com/hay-kot/appkit/dockertest
