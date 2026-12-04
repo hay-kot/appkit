@@ -87,6 +87,27 @@ func TestDerivedNames(t *testing.T) {
 	}
 }
 
+func TestPluralAcronymNames(t *testing.T) {
+	type Plurals struct {
+		UserIDs      []int
+		RedirectURIs []string
+		PRs          bool
+	}
+	p := writeFile(t, "c.json", `{"redirect_uris": ["https://a", "https://b"]}`)
+	cfg, err := confkit.Load[Plurals](
+		confkit.WithTestOutput(io.Discard, "app"),
+		confkit.WithFile(files(p)),
+		confkit.WithEnv("APP", []string{"APP_USER_IDS=1,2"}),
+		confkit.WithArgs([]string{"-prs"}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.UserIDs, []int{1, 2}) || len(cfg.RedirectURIs) != 2 || !cfg.PRs {
+		t.Errorf("got %+v", cfg)
+	}
+}
+
 // TestPrecedence covers the merge table: later layers win per leaf, false,
 // 0 and "" count as set, and the chain order alone decides precedence.
 func TestPrecedence(t *testing.T) {

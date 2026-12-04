@@ -18,6 +18,16 @@ func TestSplitWords(t *testing.T) {
 		"UserinfoClaims": {"Userinfo", "Claims"},
 		"UserInfoClaims": {"User", "Info", "Claims"},
 		"ID":             {"ID"},
+		"IDs":            {"IDs"},
+		"UserIDs":        {"User", "IDs"},
+		"RedirectURIs":   {"Redirect", "URIs"},
+		"PRs":            {"PRs"},
+		"IDsAllowed":     {"IDs", "Allowed"},
+		"URLs2":          {"URLs2"},
+		"DNSServer":      {"DNS", "Server"},
+		"APISecret":      {"API", "Secret"},
+		"OAuthClient":    {"O", "Auth", "Client"},
+		"GitHub":         {"Git", "Hub"},
 	}
 	for in, want := range tests {
 		if got := splitWords(in); !slices.Equal(got, want) {

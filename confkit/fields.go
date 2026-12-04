@@ -441,12 +441,22 @@ func splitWords(s string) []string {
 			continue
 		}
 		nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
-		if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+		if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower && !pluralS(runes, i+1)) {
 			words = append(words, string(runes[start:i]))
 			start = i
 		}
 	}
 	return append(words, string(runes[start:]))
+}
+
+// pluralS reports whether runes[i] is a lone "s" that ends a word, as in
+// IDs or URIs. It then belongs to the acronym before it, so UserIDs splits
+// into User and IDs, not User, I and Ds.
+func pluralS(runes []rune, i int) bool {
+	if runes[i] != 's' {
+		return false
+	}
+	return i+1 == len(runes) || unicode.IsUpper(runes[i+1]) || unicode.IsDigit(runes[i+1])
 }
 
 func clone[S ~[]E, E any](s S) S {
