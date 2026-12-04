@@ -80,8 +80,9 @@ func ForEach(parentCtx context.Context, n int, concurrency int, fn func(ctx cont
 }
 
 // ForEachMergeResults is like [ForEach] but each fn returns a slice of
-// results, all of which are concatenated into the returned slice. On error,
-// the partial results are discarded and the error is returned.
+// results, all of which are concatenated into the returned slice. Results are
+// appended in the order jobs finish, not in job order. On error, the partial
+// results are discarded and the error is returned.
 func ForEachMergeResults[J any, R any](
 	ctx context.Context,
 	jobs []J,
