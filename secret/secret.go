@@ -111,11 +111,16 @@ var sources = map[string]Resolver{
 // unmarshaled. Calling Register from a goroutine, or after secrets have begun
 // resolving, is a data race.
 //
-// Panics if prefix is empty, fn is nil, or prefix is already registered — so
-// misuse fails loudly at startup rather than silently.
+// Panics if prefix is empty, contains ':', fn is nil, or prefix is already
+// registered — so misuse fails loudly at startup rather than silently. A
+// prefix with ':' can never match, because resolution splits a value at its
+// first ':'.
 func Register(prefix string, fn Resolver) {
 	if prefix == "" {
 		panic("secret: Register called with empty prefix")
+	}
+	if strings.Contains(prefix, ":") {
+		panic(fmt.Sprintf("secret: Register prefix %q must not contain ':'", prefix))
 	}
 	if fn == nil {
 		panic("secret: Register called with nil Resolver")

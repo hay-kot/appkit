@@ -255,6 +255,16 @@ func TestRegister_PanicsOnEmptyPrefix(t *testing.T) {
 	secret.Register("", func(string) (string, error) { return "", nil })
 }
 
+func TestRegister_PanicsOnPrefixWithColon(t *testing.T) {
+	t.Cleanup(secret.ResetSources)
+	defer func() {
+		if recover() == nil {
+			t.Error("expected panic for prefix containing ':'")
+		}
+	}()
+	secret.Register("aws:sm", func(string) (string, error) { return "", nil })
+}
+
 func TestRegister_PanicsOnNilResolver(t *testing.T) {
 	defer func() {
 		if recover() == nil {
