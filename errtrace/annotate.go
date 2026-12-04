@@ -20,7 +20,7 @@ func Annotate(s string) error {
 		return errors.New(s)
 	}
 
-	return fmt.Errorf("%s:%d %s: "+s, cleanGoPath(file), line, trimFuncName(fn.Name()))
+	return fmt.Errorf("%s:%d %s: %s", cleanGoPath(file), line, trimFuncName(fn.Name()), s)
 }
 
 // Annotatef is a lighter version of Traceable and a drop in replacement for fmt.Errorf.
