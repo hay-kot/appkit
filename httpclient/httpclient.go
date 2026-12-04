@@ -159,20 +159,44 @@ func hasSchemePrefix(s, scheme string) bool {
 	return len(s) >= len(scheme) && strings.EqualFold(s[:len(scheme)], scheme)
 }
 
+// maxErrorBody bounds both the body kept in a [StatusError] and the bytes
+// drained after a decode, so a large or slow body cannot block the caller.
+const maxErrorBody = 4 << 10
+
+// StatusError is returned by [DecodeJSON] for a response whose status is not
+// 2xx. Body holds up to the first 4 KiB of the response body, so callers can
+// decode an API's error payload.
+type StatusError struct {
+	StatusCode int
+	Status     string // e.g. "404 Not Found"
+	Body       []byte
+}
+
+func (e *StatusError) Error() string {
+	return "httpclient: unexpected status " + e.Status
+}
+
 // DecodeJSON decodes r.Body into a fresh T and closes the body. Use as:
 //
 //	resp, err := client.Get(ctx, "/users/1")
 //	if err != nil { return err }
 //	u, err := httpclient.DecodeJSON[User](resp)
+//
+// A response with a status outside 200-299 is not decoded: DecodeJSON returns
+// the zero T and a *[StatusError].
 func DecodeJSON[T any](r *http.Response) (T, error) {
 	var out T
 	defer func() {
 		// The transport reuses a connection only when the body reaches EOF
 		// before Close. The decoder stops after one value, so drain what is
 		// left (often a trailing newline), bounded so a large body is not read.
-		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxErrorBody))
 		_ = r.Body.Close()
 	}()
+	if r.StatusCode < 200 || r.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, maxErrorBody))
+		return out, &StatusError{StatusCode: r.StatusCode, Status: r.Status, Body: body}
+	}
 	err := json.NewDecoder(r.Body).Decode(&out)
 	return out, err
 }

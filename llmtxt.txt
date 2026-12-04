@@ -215,7 +215,8 @@ handling) without hiding net/http semantics.
 
 ### Helpers
 
-    func DecodeJSON[T any](r *http.Response) (T, error)
+    func DecodeJSON[T any](r *http.Response) (T, error)  // non-2xx: zero T and *StatusError
+    type StatusError struct { StatusCode int; Status string; Body []byte } // Body: first 4 KiB
     func JSONBody(v any) *bytes.Reader
 
 Example:
@@ -230,6 +231,10 @@ Example:
         return err
     }
     result, err := httpclient.DecodeJSON[Item](resp)
+    var se *httpclient.StatusError
+    if errors.As(err, &se) && se.StatusCode == http.StatusConflict {
+        // se.Body holds the API's error payload
+    }
 
 ---
 
