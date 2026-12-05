@@ -23,7 +23,7 @@ This repo uses [mise](https://mise.jdx.dev/) to pin developer tools (`go`, `gola
 - **Formatter** is gofumpt (configured through golangci-lint v2). Do not run `gofmt` separately.
 - **Lint** must pass cleanly before merging; `mise run check` is the full gate.
 - **Public API** changes require a `godoc` comment on every exported symbol.
-- **confkit docs:** every export must appear in `confkit/README.md` and in the confkit section of `llmtxt.txt` (`TestDocsListExports` fails otherwise). Add an `Example` in `confkit/example_test.go` for any call form that is not obvious from the signature.
+- **Package docs:** every package has a `README.md` that is its full guide, and every exported name must appear in it. `TestPackageDocs` in `docs_test.go` fails otherwise, and also checks that the package is in the root README table and in `llmtxt.txt`. Add an `Example` in the package's `example_test.go` for any call form that is not obvious from the signature. `llmtxt.txt` is only an index: put details in the package README, not there.
 
 ## Pre-commit hooks
 
